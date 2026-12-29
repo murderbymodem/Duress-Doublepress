@@ -7,6 +7,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -185,6 +186,23 @@ class CloudTargetTest {
         )
         assertArrayEquals(bytes, received)
         assertThrows(NeedsAttention::class.java) { WebDavTarget(url, "u", "wrong").prepare() }
+    }
+
+    @Test
+    fun webDavSurvivesAServerThatDropsIdleConnections() {
+        var received = ByteArray(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "MKCOL") {
+                    // Closes the connection without saying so
+                    return MockResponse().setResponseCode(405).setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
+                }
+                received = request.body.readByteArray()
+                return MockResponse().setResponseCode(201)
+            }
+        }
+        WebDavTarget(server.url("/dav").toString(), "u", "p").upload(clip, session) { false }
+        assertArrayEquals(bytes, received)
     }
 
     @Test

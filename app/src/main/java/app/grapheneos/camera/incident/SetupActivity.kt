@@ -212,6 +212,7 @@ class SetupActivity : AppCompatActivity() {
             setHint(hint)
             inputType = InputType.TYPE_CLASS_TEXT or type
             setText(value)
+            setSelection(text.length)
         }
         val url = field(R.string.setup_webdav_url, InputType.TYPE_TEXT_VARIATION_URI, settings.webDavUrl ?: "https://")
         val user = field(R.string.setup_webdav_user, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, settings.webDavUser)

@@ -85,7 +85,8 @@ class DriveTarget(
             request.header("Content-Range", "bytes */${clip.size}").put(ByteArray(0).toRequestBody())
         } else {
             request.header("Content-Range", "bytes $offset-${offset + length - 1}/${clip.size}")
-                .put(ClipBody(clip, offset, length, isStopped))
+                // Drive may have kept part of a failed chunk, so ask it before sending more
+                .put(ClipBody(clip, offset, length, isStopped, repeatable = false))
         }
         http.newCall(request.build()).execute().use { response ->
             return when (response.code) {

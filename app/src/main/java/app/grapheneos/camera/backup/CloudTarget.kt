@@ -49,10 +49,12 @@ internal val http: OkHttpClient by lazy {
 internal class ClipBody(
     private val clip: ClipSource, private val offset: Long, private val length: Long,
     private val isStopped: () -> Boolean,
+    /** Whether it's safe to send again when the server had closed the connection we reused. */
+    private val repeatable: Boolean,
 ) : RequestBody() {
     override fun contentType() = "video/mp4".toMediaType()
     override fun contentLength() = length
-    override fun isOneShot() = true
+    override fun isOneShot() = !repeatable
 
     override fun writeTo(sink: BufferedSink) {
         clip.open(offset).use { input ->

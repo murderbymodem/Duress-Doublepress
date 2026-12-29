@@ -26,7 +26,7 @@ class WebDavTarget(url: String, user: String, password: String) : CloudTarget {
         prepare()
         // WebDAV can't resume, but servers discard an incomplete PUT, so what's there is complete
         http.newCall(
-            request("$folder/${clip.name}").put(ClipBody(clip, 0, clip.size, isStopped)).build()
+            request("$folder/${clip.name}").put(ClipBody(clip, 0, clip.size, isStopped, repeatable = true)).build()
         ).execute().use {
             if (!it.isSuccessful) throw failure(it)
         }

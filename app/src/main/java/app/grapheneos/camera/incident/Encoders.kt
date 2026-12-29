@@ -207,6 +207,7 @@ class AudioCapture(private val onStarted: () -> Unit, private val onError: (Exce
         val info = MediaCodec.BufferInfo()
         val stamp = AudioTimestamp()
         var framesRead = 0L
+        val maxAgeUs = record.bufferSizeInFrames * 1_000_000L / SAMPLE_RATE + 100_000
         var lastPtsUs = Long.MIN_VALUE
 
         while (running) {
@@ -216,10 +217,18 @@ class AudioCapture(private val onStarted: () -> Unit, private val onError: (Exce
             if (bytes > 0) {
                 val frames = bytes / (2 * channels)
                 // CLOCK_MONOTONIC, the same clock the cameras are told to stamp frames with
-                val ptsUs = if (record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                val nowUs = System.nanoTime() / 1000
+                var ptsUs = if (record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
                     (stamp.nanoTime + (framesRead - stamp.framePosition) * 1_000_000_000L / SAMPLE_RATE) / 1000
                 } else {
-                    System.nanoTime() / 1000 - frames * 1_000_000L / SAMPLE_RATE
+                    nowUs - frames * 1_000_000L / SAMPLE_RATE
+                }
+                // Sound can't be older than the buffer it waited in. If it seems to be, the buffer
+                // overflowed and lost some, which would leave all that follows out of sync.
+                val oldestUs = nowUs - maxAgeUs
+                if (ptsUs < oldestUs) {
+                    framesRead += (oldestUs - ptsUs) * SAMPLE_RATE / 1_000_000L
+                    ptsUs = oldestUs
                 }
                 framesRead += frames
                 val index = codec.dequeueInputBuffer(100_000)
