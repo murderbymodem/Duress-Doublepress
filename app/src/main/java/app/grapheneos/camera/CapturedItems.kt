@@ -70,7 +70,7 @@ class CapturedItem(
         val format = SimpleDateFormat(pattern, Locale.US)
         format.isLenient = false
         return try {
-            format.parse(dateString)?.time
+            format.parse(dateString.removeSuffix("_REAR").removeSuffix("_FRONT"))?.time
         } catch (e: ParseException) {
             null
         }
@@ -535,7 +535,13 @@ object CapturedItems {
             return null
         }
 
-        for (i in prefixLen until end) {
+        // Incident recordings name the camera after the timestamp
+        val stampEnd = when {
+            fileName.startsWith("_REAR", end - "_REAR".length) -> end - "_REAR".length
+            fileName.startsWith("_FRONT", end - "_FRONT".length) -> end - "_FRONT".length
+            else -> end
+        }
+        for (i in prefixLen until stampEnd) {
             val ch = fileName[i]
             if ((ch >= '0' && ch <= '9') || ch == '_') {
                 continue

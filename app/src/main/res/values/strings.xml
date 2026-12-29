@@ -237,4 +237,64 @@
 
     <string name="wait_for_focus_lock">Wait for Focus Lock</string>
     <string name="invalid_photo_quality_value">Invalid value set for photo quality</string>
+
+    <!-- Incident recording -->
+    <string name="incident_app_name">Incident Recorder</string>
+    <string name="normal_camera_name">Camera (normal)</string>
+    <string name="incident_channel">Recording in progress</string>
+    <string name="incident_recording">Recording an incident</string>
+    <string name="incident_starting">Starting…</string>
+    <string name="incident_rear">Rear</string>
+    <string name="incident_front">Front</string>
+    <string name="incident_mic">Mic</string>
+    <string name="incident_feed_starting">%1$s …</string>
+    <string name="incident_feed_recording">%1$s %2$s</string>
+    <string name="incident_feed_failed">%1$s not recording</string>
+    <string name="incident_hold_to_stop">Hold to stop</string>
+    <string name="incident_saving">Saving…</string>
+    <string name="incident_stopped">Recording saved</string>
+    <string name="incident_stopped_full">Stopped: the phone is out of storage. Everything recorded so far is saved.</string>
+    <string name="incident_record_again">Record again</string>
+    <string name="incident_view">View recordings</string>
+    <string name="incident_setup">Power button and backup</string>
+    <string name="incident_permission">Recording needs the camera. Allow it once and from then on recording starts the moment the app opens.</string>
+    <string name="incident_permission_button">Allow camera and microphone</string>
+
+    <string name="setup_title">Power button and backup</string>
+    <string name="setup_power">Double press of the power button</string>
+    <string name="setup_power_ready">Starts Incident Recorder, also from the lock screen. Check that Settings → System → Gestures → “Double press power button” is on and set to Camera.</string>
+    <string name="setup_power_choose">More than one camera app is installed, so Android has to be told which to use. Tap below, pick Incident Recorder and choose “Always”. Then lock the phone, double press the power button and, if asked, choose it again.</string>
+    <string name="setup_power_reserved">Pixel phones may reserve the double press for Pixel Camera. Try it now: if Pixel Camera opens, tap below and choose Disable, then come back here. This app also includes a normal camera, and you can enable Pixel Camera again at any time.</string>
+    <string name="setup_power_choose_button">Choose the camera app</string>
+    <string name="setup_power_reserved_button">Open Pixel Camera’s app info</string>
+    <string name="setup_backup">Automatic backup</string>
+    <string name="setup_backup_off">Off. Recordings are only on this phone.</string>
+    <string name="setup_backup_drive">Google Drive, %1$s, in the folder “Incident recordings”</string>
+    <string name="setup_backup_webdav">WebDAV, %1$s, in the folder “IncidentRecordings”</string>
+    <string name="setup_backup_idle">Everything is backed up.</string>
+    <plurals name="setup_backup_waiting">
+        <item quantity="one">%1$d clip waiting to upload.</item>
+        <item quantity="other">%1$d clips waiting to upload.</item>
+    </plurals>
+    <string name="setup_backup_problem">Paused: %1$s</string>
+    <string name="setup_backup_note">Clips upload while recording continues, a couple of minutes behind at best. Full resolution video is large, so on mobile data uploads fall further behind and can use many gigabytes. Copies on the phone are kept.</string>
+    <string name="setup_use_drive">Use Google Drive</string>
+    <string name="setup_use_webdav">Use Nextcloud or another WebDAV server</string>
+    <string name="setup_turn_off">Turn off backup</string>
+    <string name="setup_turn_off_warning">Clips that haven’t uploaded yet will stay on this phone only.</string>
+    <string name="setup_wifi_only">Only upload on Wi-Fi</string>
+    <string name="setup_retry">Upload now</string>
+    <string name="setup_webdav_url">Address, starting with https://</string>
+    <string name="setup_webdav_user">User name</string>
+    <string name="setup_webdav_password">App password</string>
+    <string name="setup_webdav_connect">Connect</string>
+    <string name="setup_webdav_https">The address must start with https://</string>
+    <string name="setup_connected">Backup is on</string>
+    <string name="setup_drive_unregistered">Google doesn’t recognise this build of the app. Register its package name and signing key as described in BACKUP.md.</string>
+    <string name="setup_failed">Unable to connect: %1$s</string>
+
+    <string name="backup_channel_progress">Backup in progress</string>
+    <string name="backup_channel_problem">Backup problems</string>
+    <string name="backup_in_progress">Backing up recordings</string>
+    <string name="backup_paused">Backup paused</string>
 </resources>

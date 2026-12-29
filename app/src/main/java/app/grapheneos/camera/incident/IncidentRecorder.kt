@@ -1,0 +1,550 @@
+package app.grapheneos.camera.incident
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.media.MediaCodec
+import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import android.util.Range
+import android.util.Size
+import android.view.OrientationEventListener
+import android.view.Surface
+import app.grapheneos.camera.backup.BackupQueue
+import java.util.concurrent.Executor
+
+enum class Side { REAR, FRONT }
+
+enum class FeedState { OFF, STARTING, RECORDING, FAILED }
+
+enum class StopReason { USER, STORAGE_FULL }
+
+data class FeedStatus(val state: FeedState = FeedState.OFF, val size: VideoSize? = null)
+
+data class RecorderStatus(
+    /** Whether an incident is being recorded, including while cameras are (re)starting. */
+    val active: Boolean = false,
+    /** [SystemClock.elapsedRealtime] of the first recorded frame, 0 before it. */
+    val since: Long = 0,
+    val rear: FeedStatus = FeedStatus(),
+    val front: FeedStatus = FeedStatus(),
+    val audio: Boolean = false,
+    /** Still writing the last clips after a stop. */
+    val finishing: Boolean = false,
+    val clips: Int = 0,
+    val stopReason: StopReason? = null,
+) {
+    fun feed(side: Side) = if (side == Side.REAR) rear else front
+}
+
+class Preview(val texture: SurfaceTexture, val size: Size, val sensorOrientation: Int)
+
+/**
+ * Records both cameras for as long as an incident lasts.
+ *
+ * It belongs to the process rather than to an activity: covering the screen, locking the phone or
+ * leaving the app must not interrupt a recording. [IncidentService] keeps the process alive.
+ *
+ * Everything below runs on [handler]'s thread, apart from [status], which is published on the main
+ * thread.
+ */
+@SuppressLint("StaticFieldLeak") // holds the application context
+object IncidentRecorder {
+    private const val TAG = "IncidentRecorder"
+    private const val OPEN_TIMEOUT = 3000L
+    private const val FIRST_FRAME_TIMEOUT = 4000L
+    private const val STALL_TIMEOUT = 5000L
+    private const val RETRY_DELAY = 1500L
+
+    private val thread = HandlerThread("incident").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val executor = Executor { handler.post(it) }
+    private val main = Handler(Looper.getMainLooper())
+
+    private lateinit var context: Context
+    private val cameras by lazy { context.getSystemService(CameraManager::class.java)!! }
+    private val power by lazy { context.getSystemService(PowerManager::class.java)!! }
+
+    private class Feed(val side: Side, val id: String, val info: CameraCharacteristics) {
+        var device: CameraDevice? = null
+        var opening = true
+        var session: CameraCaptureSession? = null
+        var encoder: VideoEncoder? = null
+        var writer: ClipWriter? = null
+        var preview: Preview? = null
+        var previewSurface: Surface? = null
+        var startedAt = 0L
+        @Volatile var lastFrameAt = 0L
+        val sensorOrientation get() = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+    }
+
+    private var feeds = emptyList<Feed>()
+    private var audio: AudioCapture? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var level = 0
+    private var configured = false
+    private var previewWanted = false
+    /** Identifies one attempt at running the cameras, so that late callbacks can be ignored. */
+    private var generation = 0
+
+    @Volatile private var deviceRotation = 0
+    private var orientationListener: OrientationEventListener? = null
+
+    private var working = RecorderStatus()
+
+    /** Main thread only. */
+    var status = RecorderStatus()
+        private set
+    private var previews = emptyMap<Side, Preview>()
+    private val listeners = LinkedHashSet<(RecorderStatus, Map<Side, Preview>) -> Unit>()
+
+    fun addListener(listener: (RecorderStatus, Map<Side, Preview>) -> Unit) {
+        listeners.add(listener)
+        listener(status, previews)
+    }
+
+    fun removeListener(listener: (RecorderStatus, Map<Side, Preview>) -> Unit) {
+        listeners.remove(listener)
+    }
+
+    private fun update(newPreviews: Map<Side, Preview>? = null, change: (RecorderStatus) -> RecorderStatus) {
+        working = change(working)
+        val snapshot = working
+        main.post {
+            status = snapshot
+            if (newPreviews != null) previews = newPreviews
+            listeners.toList().forEach { it(status, previews) }
+        }
+    }
+
+    private fun updateFeed(side: Side, feed: FeedStatus) = update {
+        if (side == Side.REAR) it.copy(rear = feed) else it.copy(front = feed)
+    }
+
+    // region Control
+
+    fun start(ctx: Context) {
+        val app = ctx.applicationContext
+        if (!status.active) {
+            // Visible to the caller at once, so that it doesn't take the recorder for idle
+            status = RecorderStatus(active = true)
+        }
+        handler.post {
+            context = app
+            if (working.active) return@post
+            level = 0
+            update { RecorderStatus(active = true) }
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "incident:recording").apply {
+                setReferenceCounted(false)
+                @SuppressLint("WakelockTimeout") // an incident has no maximum length
+                acquire()
+            }
+            orientationListener = object : OrientationEventListener(app) {
+                override fun onOrientationChanged(orientation: Int) {
+                    if (orientation != ORIENTATION_UNKNOWN) {
+                        deviceRotation = (orientation + 45) / 90 * 90 % 360
+                    }
+                }
+            }.apply { enable() }
+            power.addThermalStatusListener(executor, thermalListener)
+
+            if (granted(Manifest.permission.RECORD_AUDIO)) {
+                audio = AudioCapture { handler.post { onAudioFailed() } }
+                update { it.copy(audio = true) }
+            }
+            startCameras()
+            handler.postDelayed(watchdog, 1000)
+        }
+    }
+
+    fun stop(reason: StopReason = StopReason.USER) {
+        handler.post {
+            if (!working.active) return@post
+            Log.i(TAG, "stopping: $reason")
+            update { it.copy(active = false, finishing = true, stopReason = reason) }
+            handler.removeCallbacks(watchdog)
+            handler.removeCallbacks(retry)
+            power.removeThermalStatusListener(thermalListener)
+            closeCameras()
+            audio?.close()
+            audio = null
+            orientationListener?.disable()
+            orientationListener = null
+            update(emptyMap()) {
+                it.copy(finishing = false, audio = false, rear = FeedStatus(), front = FeedStatus())
+            }
+            wakeLock?.release()
+            wakeLock = null
+        }
+    }
+
+    /** Whether anyone is looking. A viewfinder nobody draws would eventually hold up the camera. */
+    fun setPreviewWanted(wanted: Boolean) {
+        handler.post {
+            if (previewWanted == wanted) return@post
+            previewWanted = wanted
+            feeds.forEach { feed ->
+                if (feed.session != null) {
+                    try {
+                        repeat(feed)
+                    } catch (e: Exception) {
+                        onFeedFailed(feed, "unable to change the viewfinder", e)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun granted(permission: String) =
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun onAudioFailed() {
+        if (!working.active) return
+        audio?.close()
+        audio = null
+        update { it.copy(audio = false) }
+    }
+
+    // endregion
+    // region Starting
+
+    private val retry = Runnable { startCameras() }
+
+    private fun startCameras() {
+        val attempt = ++generation
+        configured = false
+        feeds = try {
+            chooseCameras()
+        } catch (e: Exception) {
+            Log.e(TAG, "unable to list cameras", e)
+            emptyList()
+        }
+        if (feeds.isEmpty()) {
+            update { it.copy(rear = FeedStatus(FeedState.FAILED), front = FeedStatus(FeedState.FAILED)) }
+            handler.postDelayed(retry, RETRY_DELAY)
+            return
+        }
+        Side.entries.forEach { side ->
+            val present = feeds.any { it.side == side }
+            updateFeed(side, FeedStatus(if (present) FeedState.STARTING else FeedState.FAILED))
+        }
+        // Android wants every camera that will run concurrently open before any is configured
+        feeds.forEach { open(it, attempt) }
+        handler.postDelayed({
+            if (attempt == generation && !configured) {
+                feeds.filter { it.opening }.forEach { onFeedFailed(it, "timed out opening", null) }
+            }
+        }, OPEN_TIMEOUT)
+    }
+
+    private fun chooseCameras(): List<Feed> {
+        val all = cameras.cameraIdList.map { it to cameras.getCameraCharacteristics(it) }
+        fun facing(value: Int) = all.filter { it.second.get(CameraCharacteristics.LENS_FACING) == value }
+        val rears = facing(CameraCharacteristics.LENS_FACING_BACK)
+        val fronts = facing(CameraCharacteristics.LENS_FACING_FRONT)
+        val concurrent = cameras.concurrentCameraIds
+
+        // The first camera facing each way is the main one. Prefer it, if it can run concurrently.
+        val pair = rears.firstNotNullOfOrNull { rear ->
+            fronts.firstOrNull { front -> concurrent.any { rear.first in it && front.first in it } }
+                ?.let { rear to it }
+        }
+        Log.i(TAG, "concurrent cameras: $concurrent, using ${pair?.first?.first} + ${pair?.second?.first}")
+        // Without a declared pair try both regardless: the worst case is that one refuses to open
+        val rear = pair?.first ?: rears.firstOrNull()
+        val front = pair?.second ?: fronts.firstOrNull()
+        return listOfNotNull(
+            rear?.let { Feed(Side.REAR, it.first, it.second) },
+            front?.let { Feed(Side.FRONT, it.first, it.second) },
+        )
+    }
+
+    @SuppressLint("MissingPermission") // the activity doesn't start a recording without it
+    private fun open(feed: Feed, attempt: Int) {
+        val callback = object : CameraDevice.StateCallback() {
+            override fun onOpened(device: CameraDevice) {
+                if (attempt != generation || feed !in feeds) {
+                    device.close()
+                    return
+                }
+                feed.device = device
+                feed.opening = false
+                configureWhenOpen()
+            }
+
+            override fun onDisconnected(device: CameraDevice) {
+                device.close()
+                if (attempt == generation) onFeedFailed(feed, "disconnected", null)
+            }
+
+            override fun onError(device: CameraDevice, error: Int) {
+                device.close()
+                if (attempt == generation) onFeedFailed(feed, "camera error $error", null)
+            }
+        }
+        try {
+            cameras.openCamera(feed.id, executor, callback)
+        } catch (e: Exception) {
+            handler.post { if (attempt == generation) onFeedFailed(feed, "unable to open", e) }
+        }
+    }
+
+    private fun configureWhenOpen() {
+        if (configured || feeds.isEmpty() || feeds.any { it.opening }) return
+        configured = true
+        val attempt = generation
+        val plan = choosePlan()
+        Log.i(TAG, "plan at level $level: $plan")
+        if (plan == null) {
+            stepDownOrRetry("no usable plan")
+            return
+        }
+        val previews = HashMap<Side, Preview>()
+        for (feed in feeds.toList()) {
+            val size = (if (feed.side == Side.REAR) plan.rear else plan.front) ?: continue
+            try {
+                configure(feed, size, plan.preview, attempt)
+                feed.preview?.let { previews[feed.side] = it }
+                updateFeed(feed.side, FeedStatus(FeedState.STARTING, size))
+            } catch (e: Exception) {
+                Log.e(TAG, "unable to configure ${feed.side}", e)
+                stepDownOrRetry("configuration failed")
+                return
+            }
+        }
+        update(previews) { it }
+    }
+
+    private fun choosePlan(): CapturePlan? {
+        val rear = feeds.find { it.side == Side.REAR }
+        val front = feeds.find { it.side == Side.FRONT }
+        val candidates = CapturePlans.candidates(rear?.let(::sizes), front?.let(::sizes), level)
+
+        fun supported(plan: CapturePlan): Boolean {
+            if (plan.preview && feeds.any { previewSize(it, sizeIn(plan, it)) == null }) return false
+            if (feeds.size < 2) return true
+            return try {
+                cameras.isConcurrentSessionConfigurationSupported(feeds.associate { feed ->
+                    val size = sizeIn(plan, feed)
+                    val outputs = mutableListOf(
+                        OutputConfiguration(Size(size.width, size.height), MediaCodec::class.java)
+                    )
+                    if (plan.preview) {
+                        outputs.add(OutputConfiguration(previewSize(feed, size)!!, SurfaceTexture::class.java))
+                    }
+                    feed.id to SessionConfiguration(
+                        SessionConfiguration.SESSION_REGULAR, outputs, executor, ignoredSessionCallback
+                    )
+                })
+            } catch (e: Exception) {
+                Log.w(TAG, "unable to query $plan", e)
+                CapturePlans.isGuaranteed(plan)
+            }
+        }
+        return candidates.firstOrNull(::supported)
+            // The phone may answer no to everything when it doesn't declare concurrent cameras, yet
+            // manage it anyway
+            ?: candidates.firstOrNull { CapturePlans.isGuaranteed(it) }
+    }
+
+    private fun sizeIn(plan: CapturePlan, feed: Feed) = (if (feed.side == Side.REAR) plan.rear else plan.front)!!
+
+    private fun sizes(feed: Feed): List<VideoSize> {
+        val map = feed.info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val outputs = map?.getOutputSizes(MediaCodec::class.java).orEmpty().toSet()
+        return CapturePlans.SIZES.filter { Size(it.width, it.height) in outputs && encoderSupports(it) }
+    }
+
+    private fun previewSize(feed: Feed, video: VideoSize): Size? =
+        feed.info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(SurfaceTexture::class.java).orEmpty()
+            .filter {
+                // 720p is what's guaranteed alongside a recording
+                it.width <= 1280 && it.height <= 720 && it.width * video.height == it.height * video.width
+            }
+            .maxByOrNull { it.width * it.height }
+
+    private fun configure(feed: Feed, size: VideoSize, withPreview: Boolean, attempt: Int) {
+        val writer = ClipWriter(
+            context, feed.side.name, expectAudio = audio != null,
+            orientation = {
+                if (feed.side == Side.REAR) (feed.sensorOrientation + deviceRotation) % 360
+                else (feed.sensorOrientation - deviceRotation + 360) % 360
+            },
+            callback = object : ClipWriter.Callback {
+                override fun onClipOpened(uri: Uri, name: String) {
+                    BackupQueue.onClipOpened(context, uri, name)
+                }
+
+                override fun onClipFinished(uri: Uri, name: String) {
+                    BackupQueue.onClipFinished(context, name)
+                    handler.post { update { it.copy(clips = it.clips + 1) } }
+                }
+
+                override fun onStorageFull() = stop(StopReason.STORAGE_FULL)
+
+                override fun onWriteFailed(e: Exception) {
+                    handler.post { if (attempt == generation) onFeedFailed(feed, "write failed", e) }
+                }
+            })
+        feed.writer = writer
+        val encoder = VideoEncoder(
+            size, writer,
+            onFrame = {
+                val first = feed.lastFrameAt == 0L
+                feed.lastFrameAt = SystemClock.elapsedRealtime()
+                if (first) handler.post { if (attempt == generation) onRecording(feed, size) }
+            },
+            onError = { e -> handler.post { if (attempt == generation) onFeedFailed(feed, "encoder failed", e) } }
+        )
+        feed.encoder = encoder
+        audio?.addWriter(writer)
+
+        val outputs = mutableListOf(OutputConfiguration(encoder.surface).apply {
+            // Keeps picture and sound on one clock
+            timestampBase = OutputConfiguration.TIMESTAMP_BASE_MONOTONIC
+        })
+        if (withPreview) {
+            val previewSize = previewSize(feed, size)!!
+            val texture = SurfaceTexture(false)
+            texture.setDefaultBufferSize(previewSize.width, previewSize.height)
+            feed.preview = Preview(texture, previewSize, feed.sensorOrientation)
+            feed.previewSurface = Surface(texture).also { outputs.add(OutputConfiguration(it)) }
+        }
+        feed.startedAt = SystemClock.elapsedRealtime()
+        feed.device!!.createCaptureSession(
+            SessionConfiguration(
+                SessionConfiguration.SESSION_REGULAR, outputs, executor,
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        if (attempt != generation || feed !in feeds) return
+                        feed.session = session
+                        try {
+                            repeat(feed)
+                        } catch (e: Exception) {
+                            onFeedFailed(feed, "unable to start", e)
+                        }
+                    }
+
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        if (attempt == generation) stepDownOrRetry("${feed.side} session refused")
+                    }
+                })
+        )
+    }
+
+    private fun repeat(feed: Feed) {
+        val session = feed.session ?: return
+        val request = session.device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+            addTarget(feed.encoder!!.surface)
+            if (previewWanted) feed.previewSurface?.let(::addTarget)
+            val fps = Range(FRAME_RATE, FRAME_RATE)
+            if (feed.info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.contains(fps) == true) {
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
+            }
+            val af = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            if (feed.info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(af) == true) {
+                set(CaptureRequest.CONTROL_AF_MODE, af)
+            }
+        }
+        session.setSingleRepeatingRequest(request.build(), executor, object : CameraCaptureSession.CaptureCallback() {})
+    }
+
+    private val ignoredSessionCallback = object : CameraCaptureSession.StateCallback() {
+        override fun onConfigured(session: CameraCaptureSession) {}
+        override fun onConfigureFailed(session: CameraCaptureSession) {}
+    }
+
+    private fun onRecording(feed: Feed, size: VideoSize) {
+        Log.i(TAG, "${feed.side} is recording ${size.label}")
+        updateFeed(feed.side, FeedStatus(FeedState.RECORDING, size))
+        update { if (it.since == 0L) it.copy(since = SystemClock.elapsedRealtime()) else it }
+    }
+
+    // endregion
+    // region Staying alive
+
+    /** One camera failing must not take the other one's recording with it. */
+    private fun onFeedFailed(feed: Feed, what: String, e: Exception?) {
+        if (feed !in feeds) return
+        Log.e(TAG, "${feed.side}: $what", e)
+        feeds = feeds - feed
+        release(feed)
+        updateFeed(feed.side, FeedStatus(FeedState.FAILED))
+        if (feeds.isEmpty()) {
+            generation++
+            handler.removeCallbacks(retry)
+            handler.postDelayed(retry, RETRY_DELAY)
+        } else {
+            configureWhenOpen()
+        }
+    }
+
+    private fun stepDownOrRetry(why: String) {
+        val canStepDown = level < CapturePlans.LEVEL_LIMITS.lastIndex
+        Log.w(TAG, "$why at level $level")
+        if (canStepDown) level++
+        closeCameras()
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, if (canStepDown) 0 else RETRY_DELAY)
+    }
+
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!working.active) return
+            handler.postDelayed(this, 1000)
+            val now = SystemClock.elapsedRealtime()
+            val stalled = feeds.filter {
+                it.startedAt != 0L &&
+                    if (it.lastFrameAt == 0L) now - it.startedAt > FIRST_FRAME_TIMEOUT
+                    else now - it.lastFrameAt > STALL_TIMEOUT
+            }
+            if (stalled.isNotEmpty()) {
+                stepDownOrRetry("no frames from ${stalled.map { it.side }}")
+            }
+        }
+    }
+
+    // Android shuts cameras down when the phone overheats. 1440p beats nothing.
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { thermal ->
+        val above1440 = listOfNotNull(working.rear.size, working.front.size).any { it.pixels > CapturePlans.LEVEL_LIMITS[1] }
+        if (working.active && thermal >= PowerManager.THERMAL_STATUS_SEVERE && level == 0 && above1440) {
+            stepDownOrRetry("overheating")
+        }
+    }
+
+    private fun closeCameras() {
+        generation++
+        val closing = feeds
+        feeds = emptyList()
+        closing.forEach(::release)
+    }
+
+    private fun release(feed: Feed) {
+        // Stop the frames first, then let the encoder drain, then finish the file
+        runCatching { feed.session?.stopRepeating() }
+        feed.device?.close()
+        feed.writer?.let { audio?.removeWriter(it) }
+        feed.encoder?.close()
+        feed.writer?.close()
+        feed.previewSurface?.release()
+        feed.session = null
+        feed.device = null
+    }
+
+    // endregion
+}

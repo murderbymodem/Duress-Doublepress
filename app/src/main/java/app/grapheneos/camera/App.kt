@@ -12,13 +12,17 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.annotation.RequiresPermission
 import androidx.appcompat.app.AppCompatActivity
+import androidx.work.Configuration
+import app.grapheneos.camera.backup.BackupQueue
 import app.grapheneos.camera.capturer.deleteStalePendingRecordings
 import app.grapheneos.camera.ui.activities.MainActivity
 import com.google.android.material.color.DynamicColors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-class App : Application() {
+class App : Application(), Configuration.Provider {
+
+    override val workManagerConfiguration get() = Configuration.Builder().build()
 
     companion object {
         // Must stay above the ~10 min throttle the OS applies to coarse-only apps.
@@ -88,7 +92,13 @@ class App : Application() {
         registerActivityLifecycleCallbacks(activityLifeCycleHelper)
         DynamicColors.applyToActivitiesIfAvailable(this)
 
+        // Before anything can start recording, or its clips would be taken for leftovers
+        BackupQueue.recover(this)
+
         thread {
+            if (BackupQueue.entries(this).any { it.ready }) {
+                BackupQueue.start(this)
+            }
             deleteStalePendingRecordings(this)
         }
     }

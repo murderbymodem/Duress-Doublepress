@@ -45,11 +45,11 @@ android {
     namespace = "app.grapheneos.camera"
 
     defaultConfig {
-        applicationId = "app.grapheneos.camera"
-        minSdk = 29
+        applicationId = "app.incidentrecorder"
+        minSdk = 35
         targetSdk = 37
-        versionCode = 96
-        versionName = versionCode.toString()
+        versionCode = 1
+        versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -62,12 +62,12 @@ android {
             if (useKeystoreProperties) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            resValue("string", "app_name", "Camera")
+            resValue("string", "app_name", "Incident Camera")
         }
 
         getByName("debug") {
             applicationIdSuffix = ".dev"
-            resValue("string", "app_name", "Camera d")
+            resValue("string", "app_name", "Incident Camera d")
             // isDebuggable = false
         }
 
@@ -100,6 +100,17 @@ dependencies {
     implementation(libs.bundles.camerax)
 
     implementation(libs.zxing.core)
+
+    implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.container)
+    implementation(libs.androidx.media3.muxer)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.play.services.auth)
+    implementation(libs.okhttp)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
+    testImplementation(libs.okhttp.mockwebserver)
 
     androidTestImplementation(libs.androidx.test.core.ktx)
     androidTestImplementation(libs.androidx.test.ext.junit.ktx)
