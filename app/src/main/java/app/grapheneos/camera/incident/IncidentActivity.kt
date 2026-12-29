@@ -25,6 +25,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
 import app.grapheneos.camera.R
 import app.grapheneos.camera.databinding.ActivityIncidentBinding
 import app.grapheneos.camera.ui.activities.InAppGallery
@@ -34,6 +35,8 @@ class IncidentActivity : AppCompatActivity() {
     private lateinit var binding: ActivityIncidentBinding
     private var status = RecorderStatus()
     private var previews = emptyMap<Side, Preview>()
+    private var shownPreviews = emptyMap<Side, Preview>()
+    private var visible = false
 
     /** Something of ours is on top, so being hidden doesn't mean the user has left. */
     private var showingOther = false
@@ -70,8 +73,6 @@ class IncidentActivity : AppCompatActivity() {
             binding.controls.updatePadding(top = bars.top + margin, bottom = bars.bottom + margin)
             insets
         }
-        setUpPreview(binding.rearPreview, Side.REAR)
-        setUpPreview(binding.frontPreview, Side.FRONT)
         setUpStop()
         binding.again.setOnClickListener { begin() }
         binding.view.setOnClickListener {
@@ -97,7 +98,6 @@ class IncidentActivity : AppCompatActivity() {
     private fun begin() {
         if (canRecord()) {
             IncidentRecorder.start(this)
-            if (hasWindowFocus()) IncidentService.start(this)
             return
         }
         val request = {
@@ -116,20 +116,27 @@ class IncidentActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         showingOther = false
+        visible = true
         IncidentRecorder.addListener(listener)
-        IncidentRecorder.setPreviewWanted(true)
         tick.run()
     }
 
     override fun onResume() {
         super.onResume()
-        // Android only lets an app that's on screen start using the camera in the background
-        if (IncidentRecorder.status.active) IncidentService.start(this)
+        keepAlive()
+    }
+
+    /** Android only lets an app that's on screen arrange to use the camera off screen. */
+    private fun keepAlive() {
+        if (IncidentRecorder.status.active && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            IncidentService.start(this)
+        }
     }
 
     override fun onStop() {
         super.onStop()
-        IncidentRecorder.setPreviewWanted(false)
+        visible = false
+        showPreviews(emptyMap())
         IncidentRecorder.removeListener(listener)
         binding.root.removeCallbacks(tick)
         if (!IncidentRecorder.status.active && !showingOther && !isChangingConfigurations) {
@@ -163,14 +170,14 @@ class IncidentActivity : AppCompatActivity() {
 
     private fun show(status: RecorderStatus, previews: Map<Side, Preview>) {
         val started = status.since != 0L && this.status.since == 0L
+        if (status.active && !this.status.active) keepAlive()
         this.status = status
         this.previews = previews
         if (started) {
             // Felt without looking at the screen
             binding.root.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         }
-        attach(binding.rearPreview, Side.REAR)
-        attach(binding.frontPreview, Side.FRONT)
+        showPreviews(if (visible) previews else emptyMap())
 
         val busy = status.active || status.finishing
         binding.controls.isVisible = busy
@@ -216,35 +223,41 @@ class IncidentActivity : AppCompatActivity() {
         }
     }
 
-    private fun setUpPreview(view: TextureView, side: Side) {
-        view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) = attach(view, side)
-            override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = attach(view, side)
-
-            // The camera may still be drawing to it, and it's needed when the user returns
-            override fun onSurfaceTextureDestroyed(texture: SurfaceTexture) = previews[side]?.texture !== texture
-            override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
+    private fun showPreviews(wanted: Map<Side, Preview>) {
+        if (wanted == shownPreviews) return
+        for ((side, container) in mapOf(Side.REAR to binding.rearPreview, Side.FRONT to binding.frontPreview)) {
+            val preview = wanted[side]
+            if (preview === shownPreviews[side]) continue
+            container.removeAllViews()
+            // Always a new view: one that has already drawn a texture never attaches another
+            if (preview != null) container.addView(createPreview(preview))
         }
+        shownPreviews = wanted
+        IncidentRecorder.setVisiblePreviews(wanted.values.toSet())
     }
 
-    private fun attach(view: TextureView, side: Side) {
-        val preview = previews[side]
-        view.alpha = if (preview == null) 0f else 1f
-        if (preview == null || view.width == 0 || view.height == 0 || !view.isAvailable) return
-        if (view.surfaceTexture !== preview.texture) {
-            view.setSurfaceTexture(preview.texture)
+    private fun createPreview(preview: Preview) = TextureView(this).apply {
+        setSurfaceTexture(preview.texture)
+        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {}
+            override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {}
+
+            // The camera may still be drawing to it, and it's needed when the user returns
+            override fun onSurfaceTextureDestroyed(texture: SurfaceTexture) = false
+            override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
         }
-        // Fill the view, cropping what doesn't fit. The camera's image arrives stretched to the view.
-        val sideways = preview.sensorOrientation % 180 != 0
-        val width = (if (sideways) preview.size.height else preview.size.width).toFloat()
-        val height = (if (sideways) preview.size.width else preview.size.height).toFloat()
-        val scale = maxOf(view.width / width, view.height / height)
-        view.setTransform(Matrix().apply {
-            setScale(
-                width * scale / view.width, height * scale / view.height,
-                view.width / 2f, view.height / 2f
-            )
-        })
+        addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            // Fill the view, cropping what doesn't fit. The image arrives stretched to the view.
+            val viewWidth = (right - left).toFloat()
+            val viewHeight = (bottom - top).toFloat()
+            val sideways = preview.sensorOrientation % 180 != 0
+            val width = (if (sideways) preview.size.height else preview.size.width).toFloat()
+            val height = (if (sideways) preview.size.width else preview.size.height).toFloat()
+            val scale = maxOf(viewWidth / width, viewHeight / height)
+            setTransform(Matrix().apply {
+                setScale(width * scale / viewWidth, height * scale / viewHeight, viewWidth / 2, viewHeight / 2)
+            })
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility") // accessibility services use the click listener

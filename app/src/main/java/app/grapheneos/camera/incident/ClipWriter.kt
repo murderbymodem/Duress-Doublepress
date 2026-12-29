@@ -58,7 +58,7 @@ class ClipWriter(
 
     private class Clip(
         val uri: Uri, val name: String, val pfd: ParcelFileDescriptor, val muxer: Mp4Muxer,
-        val videoTrack: Int, val audioTrack: Int?, val startUs: Long,
+        val videoTrack: Int, var audioTrack: Int?, val startUs: Long,
     )
 
     private val thread = HandlerThread("clip$suffix").apply { start() }
@@ -72,7 +72,11 @@ class ClipWriter(
     private var failed = false
 
     fun setVideoFormat(format: MediaFormat) = post { videoFormat = format }
-    fun setAudioFormat(format: MediaFormat) = post { audioFormat = format }
+    fun setAudioFormat(format: MediaFormat) = post {
+        audioFormat = format
+        // The microphone may only become available once a clip is under way
+        clip?.let { if (it.audioTrack == null) it.audioTrack = it.muxer.addTrack(toTrackFormat(format)) }
+    }
 
     fun writeVideo(data: ByteBuffer, ptsUs: Long, key: Boolean) = submit(Sample(true, copy(data), ptsUs, key))
     fun writeAudio(data: ByteBuffer, ptsUs: Long) = submit(Sample(false, copy(data), ptsUs, true))
@@ -183,13 +187,13 @@ class ClipWriter(
             .setSampleBatchingEnabled(true)
             .build()
         muxer.addMetadataEntry(Mp4OrientationData(orientation()))
-        val videoTrack = muxer.addTrack(MediaFormatUtil.createFormatFromMediaFormat(videoFormat!!))
-        val audioTrack = audioFormat?.let {
-            muxer.addTrack(MediaFormatUtil.createFormatFromMediaFormat(it))
-        }
+        val videoTrack = muxer.addTrack(toTrackFormat(videoFormat!!))
+        val audioTrack = audioFormat?.let { muxer.addTrack(toTrackFormat(it)) }
         clip = Clip(uri, name, pfd, muxer, videoTrack, audioTrack, startUs)
         callback.onClipOpened(uri, name)
     }
+
+    private fun toTrackFormat(format: MediaFormat) = MediaFormatUtil.createFormatFromMediaFormat(format)
 
     private fun finishClip() {
         val clip = clip ?: return

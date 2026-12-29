@@ -67,6 +67,8 @@ object IncidentRecorder {
     private const val TAG = "IncidentRecorder"
     private const val OPEN_TIMEOUT = 3000L
     private const val FIRST_FRAME_TIMEOUT = 4000L
+    /** Once there's nothing left to step down to, restarting too eagerly only loses footage. */
+    private const val LAST_RESORT_TIMEOUT = 20_000L
     private const val STALL_TIMEOUT = 5000L
     private const val RETRY_DELAY = 1500L
 
@@ -97,7 +99,11 @@ object IncidentRecorder {
     private var wakeLock: PowerManager.WakeLock? = null
     private var level = 0
     private var configured = false
-    private var previewWanted = false
+    private var plan: Pair<List<Feed>, CapturePlan?> = emptyList<Feed>() to null
+    private var startingAt = 0L
+    /** How long the cameras took to open, as a measure of how patient to be with this phone. */
+    private var startupTime = 0L
+    private var visiblePreviews = emptySet<Preview>()
     /** Identifies one attempt at running the cameras, so that late callbacks can be ignored. */
     private var generation = 0
 
@@ -162,10 +168,7 @@ object IncidentRecorder {
             }.apply { enable() }
             power.addThermalStatusListener(executor, thermalListener)
 
-            if (granted(Manifest.permission.RECORD_AUDIO)) {
-                audio = AudioCapture { handler.post { onAudioFailed() } }
-                update { it.copy(audio = true) }
-            }
+            startAudio.run()
             startCameras()
             handler.postDelayed(watchdog, 1000)
         }
@@ -178,6 +181,7 @@ object IncidentRecorder {
             update { it.copy(active = false, finishing = true, stopReason = reason) }
             handler.removeCallbacks(watchdog)
             handler.removeCallbacks(retry)
+            handler.removeCallbacks(startAudio)
             power.removeThermalStatusListener(thermalListener)
             closeCameras()
             audio?.close()
@@ -192,13 +196,18 @@ object IncidentRecorder {
         }
     }
 
-    /** Whether anyone is looking. A viewfinder nobody draws would eventually hold up the camera. */
-    fun setPreviewWanted(wanted: Boolean) {
+    /**
+     * Call with the previews that are on screen and attached to a view, each time that changes.
+     * Frames sent to a viewfinder that nobody draws pile up, which would hold up the camera.
+     */
+    fun setVisiblePreviews(visible: Set<Preview>) {
         handler.post {
-            if (previewWanted == wanted) return@post
-            previewWanted = wanted
+            if (visiblePreviews == visible) return@post
+            val before = visiblePreviews
+            visiblePreviews = visible
             feeds.forEach { feed ->
-                if (feed.session != null) {
+                val preview = feed.preview
+                if (feed.session != null && preview != null && (preview in before) != (preview in visible)) {
                     try {
                         repeat(feed)
                     } catch (e: Exception) {
@@ -212,11 +221,26 @@ object IncidentRecorder {
     private fun granted(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+    private val startAudio = object : Runnable {
+        override fun run() {
+            if (!working.active || audio != null || !granted(Manifest.permission.RECORD_AUDIO)) return
+            lateinit var capture: AudioCapture
+            capture = AudioCapture(
+                onStarted = { handler.post { if (audio === capture) update { it.copy(audio = true) } } },
+                onError = { handler.post { if (audio === capture) onAudioFailed() } }
+            )
+            audio = capture
+            feeds.forEach { feed -> feed.writer?.let(capture::addWriter) }
+            capture.start()
+        }
+    }
+
     private fun onAudioFailed() {
-        if (!working.active) return
         audio?.close()
         audio = null
         update { it.copy(audio = false) }
+        // Another app or a call may only be holding the microphone for now
+        handler.postDelayed(startAudio, RETRY_DELAY)
     }
 
     // endregion
@@ -242,8 +266,11 @@ object IncidentRecorder {
             val present = feeds.any { it.side == side }
             updateFeed(side, FeedStatus(if (present) FeedState.STARTING else FeedState.FAILED))
         }
-        // Android wants every camera that will run concurrently open before any is configured
-        feeds.forEach { open(it, attempt) }
+        startingAt = SystemClock.elapsedRealtime()
+        // Android wants every camera that will run concurrently open before any is configured. Choose
+        // the resolutions while waiting for that.
+        feeds.toList().forEach { open(it, attempt) }
+        plan = feeds.toList() to choosePlan()
         handler.postDelayed({
             if (attempt == generation && !configured) {
                 feeds.filter { it.opening }.forEach { onFeedFailed(it, "timed out opening", null) }
@@ -307,7 +334,9 @@ object IncidentRecorder {
         if (configured || feeds.isEmpty() || feeds.any { it.opening }) return
         configured = true
         val attempt = generation
-        val plan = choosePlan()
+        // Unless a camera refused to open, in which case the other may be able to do better
+        val plan = plan.let { (cameras, plan) -> if (cameras == feeds) plan else choosePlan() }
+        startupTime = SystemClock.elapsedRealtime() - startingAt
         Log.i(TAG, "plan at level $level: $plan")
         if (plan == null) {
             stepDownOrRetry("no usable plan")
@@ -380,7 +409,7 @@ object IncidentRecorder {
 
     private fun configure(feed: Feed, size: VideoSize, withPreview: Boolean, attempt: Int) {
         val writer = ClipWriter(
-            context, feed.side.name, expectAudio = audio != null,
+            context, feed.side.name, expectAudio = working.audio,
             orientation = {
                 if (feed.side == Side.REAR) (feed.sensorOrientation + deviceRotation) % 360
                 else (feed.sensorOrientation - deviceRotation + 360) % 360
@@ -451,7 +480,7 @@ object IncidentRecorder {
         val session = feed.session ?: return
         val request = session.device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
             addTarget(feed.encoder!!.surface)
-            if (previewWanted) feed.previewSurface?.let(::addTarget)
+            if (feed.preview in visiblePreviews) feed.previewSurface?.let(::addTarget)
             val fps = Range(FRAME_RATE, FRAME_RATE)
             if (feed.info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.contains(fps) == true) {
                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
@@ -508,10 +537,15 @@ object IncidentRecorder {
             if (!working.active) return
             handler.postDelayed(this, 1000)
             val now = SystemClock.elapsedRealtime()
+            val lastResort = level == CapturePlans.LEVEL_LIMITS.lastIndex
             val stalled = feeds.filter {
-                it.startedAt != 0L &&
-                    if (it.lastFrameAt == 0L) now - it.startedAt > FIRST_FRAME_TIMEOUT
-                    else now - it.lastFrameAt > STALL_TIMEOUT
+                if (it.startedAt == 0L) return@filter false
+                val started = it.lastFrameAt != 0L
+                val limit = maxOf(
+                    startupTime * 4,
+                    if (lastResort) LAST_RESORT_TIMEOUT else if (started) STALL_TIMEOUT else FIRST_FRAME_TIMEOUT
+                )
+                now - (if (started) it.lastFrameAt else it.startedAt) > limit
             }
             if (stalled.isNotEmpty()) {
                 stepDownOrRetry("no frames from ${stalled.map { it.side }}")

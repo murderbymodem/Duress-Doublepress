@@ -16,11 +16,8 @@ import app.grapheneos.camera.R
 
 /** Keeps the process, the cameras and the microphone available once the app is off screen. */
 class IncidentService : Service() {
-    private var wasActive = false
     private val listener = { status: RecorderStatus, _: Map<Side, Preview> ->
-        if (status.active || status.finishing) {
-            wasActive = true
-        } else if (wasActive) {
+        if (!status.active && !status.finishing) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -70,7 +67,9 @@ class IncidentService : Service() {
 
         fun start(context: Context) {
             try {
-                context.startForegroundService(Intent(context, IncidentService::class.java))
+                // Not startForegroundService(): that crashes the app, and with it the recording, if
+                // Android then refuses the foreground. Callers are on screen, where this is allowed.
+                context.startService(Intent(context, IncidentService::class.java))
             } catch (e: Exception) {
                 Log.e("IncidentService", "unable to start", e)
             }

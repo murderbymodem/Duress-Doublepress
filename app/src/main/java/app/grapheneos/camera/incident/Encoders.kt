@@ -133,12 +133,14 @@ class VideoEncoder(
 }
 
 /** Records the microphone once and gives the same encoded sound to every writer. */
-class AudioCapture(private val onError: (Exception) -> Unit) {
+class AudioCapture(private val onStarted: () -> Unit, private val onError: (Exception) -> Unit) {
     private val lock = Any()
     private val writers = ArrayList<ClipWriter>()
     private var format: MediaFormat? = null
     @Volatile private var running = true
-    private val worker = thread(name = "audio") { run() }
+    private val worker = thread(name = "audio", start = false) { run() }
+
+    fun start() = worker.start()
 
     fun addWriter(writer: ClipWriter) = synchronized(lock) {
         format?.let(writer::setAudioFormat)
@@ -167,6 +169,8 @@ class AudioCapture(private val onError: (Exception) -> Unit) {
             )
             codec.start()
             record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "the microphone didn't start" }
+            onStarted()
             loop(record, codec, channels)
         } catch (e: Exception) {
             Log.e(TAG, "audio failed", e)
