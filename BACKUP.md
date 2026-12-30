@@ -1,7 +1,7 @@
 # Setting up automatic backup
 
 Backup is off until you turn it on in the app: stop a recording, then tap
-**Power button and backup**. Recordings always stay on the phone as well.
+**Settings**. Recordings always stay on the phone as well.
 
 Recordings are split into 2 minute clips. Each clip uploads as soon as it is finished, while
 recording continues. Uploads resume after a lost connection, a restart or a crash.
@@ -25,8 +25,9 @@ for whoever builds the app, and it is free. No key or secret goes into the sourc
      keytool -list -v -keystore <your keystore> -alias <alias>
      ```
 
-If the app says that Google doesn't recognise this build, the package name or fingerprint doesn't
-match the installed app. Changes can take a few minutes to apply.
+If the app says that it has to be registered with Google first, these steps haven't been done, or the
+package name or fingerprint doesn't match the installed app. Changes can take from a few minutes to a
+few hours to apply.
 
 ## Nextcloud, ownCloud and other WebDAV servers
 

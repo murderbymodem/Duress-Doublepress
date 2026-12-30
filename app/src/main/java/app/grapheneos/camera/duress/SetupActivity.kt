@@ -233,9 +233,12 @@ class SetupActivity : AppCompatActivity() {
     private fun onDriveFailed(e: Exception) {
         val code = (e as? ApiException)?.statusCode
         if (code == CommonStatusCodes.CANCELED) return
+        // Play services reports this in two ways, one of them as an internal error with only a text
+        val unregistered = code == CommonStatusCodes.DEVELOPER_ERROR ||
+            e.message.orEmpty().contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true)
         MaterialAlertDialogBuilder(this)
             .setMessage(
-                if (code == CommonStatusCodes.DEVELOPER_ERROR) getString(R.string.setup_drive_unregistered)
+                if (unregistered) getString(R.string.setup_drive_unregistered, packageName)
                 else getString(R.string.setup_failed, e.message)
             )
             .setPositiveButton(android.R.string.ok, null)

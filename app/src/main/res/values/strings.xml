@@ -301,7 +301,7 @@
     <string name="setup_webdav_connect">Connect</string>
     <string name="setup_webdav_https">The address must start with https://</string>
     <string name="setup_connected">Backup is on</string>
-    <string name="setup_drive_unregistered">Google doesn’t recognise this build of the app. Register its package name and signing key as described in BACKUP.md.</string>
+    <string name="setup_drive_unregistered">Google Drive only works once this app has been registered with Google, which is free and done once. The steps are in BACKUP.md in the app’s GitHub repository.\n\nIf that has been done, check that the package name is %1$s and that the fingerprint is that of the key this APK was signed with. Changes can take a while to apply.</string>
     <string name="setup_failed">Unable to connect: %1$s</string>
 
     <string name="backup_channel_progress">Backup in progress</string>
