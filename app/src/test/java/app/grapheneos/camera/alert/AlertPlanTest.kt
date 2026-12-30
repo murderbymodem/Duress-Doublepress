@@ -52,13 +52,22 @@ class AlertPlanTest {
 
     @Test
     fun messageSaysWhereAndUsesPlainCharacters() {
-        val text = AlertPlan.message(start, fix, "https://drive.google.com/drive/folders/x", zone)
+        fun message(name: String = "", text: String = "", started: Long = start, at: Fix? = fix) =
+            AlertPlan.message(name, text, started, at, "https://drive.google.com/drive/folders/x", zone)
+        val text = message()
+        assertTrue(text, text.startsWith("Automatic alert: ${AlertPlan.DEFAULT_MESSAGE} Recording since 8:00 AM."))
         assertTrue(text, "https://maps.google.com/?q=45.500000,-122.650000" in text)
         assertTrue(text, "Location at 8:00 AM, within 12 m" in text)
         assertTrue(text, text.endsWith("folders/x"))
-        assertTrue("isn't known yet" in AlertPlan.message(start, null, null, zone))
-        assertTrue("Last known" in AlertPlan.message(start + 300_000, fix, null, zone))
-        for (message in listOf(text, AlertPlan.TEST, AlertPlan.locationMessage(fix, zone))) {
+        assertTrue("isn't known yet" in message(at = null))
+        assertTrue("Last known" in message(started = start + 300_000))
+
+        val own = message(" Sam ", "I\u2019m in \u201ctrouble\u201d\u2026 call me\n")
+        assertTrue(own, own.startsWith("Automatic alert from Sam: I'm in \"trouble\"... call me Recording since"))
+        assertTrue("the location is always there", "45.500000,-122.650000" in own)
+        val others = listOf(AlertPlan.testMessage("Sam"), AlertPlan.locationMessage("Sam", fix, zone))
+        others.forEach { assertTrue(it, " from Sam," in it) }
+        for (message in others + text + own) {
             assertTrue(message.all { it in ' '..'~' && it !in "`[]{}\\^|~" })
         }
     }

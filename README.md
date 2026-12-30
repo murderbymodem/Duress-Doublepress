@@ -55,6 +55,7 @@ Add one or more people under **Settings → Automatic alert** and choose how lon
 location and, with Google Drive backup, a link to the recordings. Share the Drive folder "Duress recordings"
 with them beforehand, or they can't open it.
 
+- **Your name and message** changes what it says. The time, location and link are always added.
 - Stopping the recording in time cancels it, and only you can do that. The screen counts down.
 - If the location isn't known yet, it follows in a second text.
 - Without a signal it tries again every minute, for 6 hours. It's also sent if the app is killed, but not

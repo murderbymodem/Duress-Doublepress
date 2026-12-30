@@ -89,6 +89,13 @@
             android:layout_marginTop="8dp"
             android:text="@string/setup_alert_add" />
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/alert_message"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/setup_alert_message" />
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/alert_test"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="match_parent"

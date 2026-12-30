@@ -41,6 +41,15 @@ class AlertSettings(context: Context) {
     var delaySeconds: Int
         get() = prefs.getInt("delay", AlertPlan.DEFAULT_DELAY)
         set(value) = prefs.edit { putInt("delay", value) }
+
+    /** The user's own, so that people know who it's from. May be empty. */
+    var name: String
+        get() = prefs.getString("name", "")!!
+        set(value) = prefs.edit { putString("name", value.trim()) }
+
+    var message: String
+        get() = prefs.getString("message", null) ?: AlertPlan.DEFAULT_MESSAGE
+        set(value) = prefs.edit { putString("message", value.trim().ifEmpty { null }) }
 }
 
 /** What to show about it while recording. */
@@ -150,12 +159,13 @@ object DuressAlert {
         }
 
         val zone = TimeZone.getDefault()
+        val settings = AlertSettings(app)
         val known = state.fix
         if (state.deliveries.any { AlertPlan.shouldSend(it, state.deadline, now) }) {
             Log.i(TAG, "sending the alert")
             // Only counts as told if everyone gets the message that has it
             if (state.deliveries.all { it.sentAt == 0L && !it.done }) state.located = known != null
-            val text = AlertPlan.message(state.started, known, folder(app), zone)
+            val text = AlertPlan.message(settings.name, settings.message, state.started, known, folder(app), zone)
             state.deliveries = send(app, state.deliveries, state.deadline, now, text, FIRST)
         }
         if (!state.located && known != null) {
@@ -163,7 +173,7 @@ object DuressAlert {
             state.follow = state.deliveries.map { Delivery(it.number) }
         }
         if (known != null && state.follow.any { AlertPlan.shouldSend(it, state.deadline, now) }) {
-            state.follow = send(app, state.follow, state.deadline, now, AlertPlan.locationMessage(known, zone), FOLLOW)
+            state.follow = send(app, state.follow, state.deadline, now, AlertPlan.locationMessage(settings.name, known, zone), FOLLOW)
         }
         if (dirty) changed(app)
         dirty = false
@@ -228,15 +238,17 @@ object DuressAlert {
     /** To try it out. */
     fun sendTest(context: Context) = run(context) { app ->
         val now = System.currentTimeMillis()
-        for (contact in AlertSettings(app).contacts) {
-            text(app, contact.number, AlertPlan.TEST) {
+        val settings = AlertSettings(app)
+        for (contact in settings.contacts) {
+            text(app, contact.number, AlertPlan.testMessage(settings.name)) {
                 Intent(app, AlertReceiver::class.java).setAction(TEST).putExtra("name", contact.name)
                     .setData(Uri.fromParts("sent", "${contact.number}/$now/$it", null)).putExtra("part", it)
             }
         }
     }
 
-    private fun folder(app: Context): String? {
+    /** Also for showing what the message will look like. */
+    fun folder(app: Context): String? {
         val settings = BackupSettings(app)
         val id = settings.getFolder("")?.takeIf { settings.provider == Provider.DRIVE } ?: return null
         return "https://drive.google.com/drive/folders/$id"

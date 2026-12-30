@@ -300,6 +300,12 @@
     <string name="setup_alert_remove">Remove %1$s (%2$s)</string>
     <string name="setup_alert_delay">Time before the text: %1$s</string>
     <string name="setup_alert_delay_title">Send the text after</string>
+    <string name="setup_alert_message">Your name and message</string>
+    <string name="setup_alert_name">Your name (optional)</string>
+    <string name="setup_alert_message_hint">Message</string>
+    <string name="setup_alert_preview">They’ll get this, with the actual time and place:\n\n%1$s</string>
+    <string name="setup_alert_save">Save</string>
+    <string name="setup_alert_reset">Default message</string>
     <string name="setup_alert_test">Send everyone a test</string>
     <string name="setup_alert_test_sent">Test sent to %1$s</string>
     <string name="setup_alert_test_failed">The test to %1$s couldn’t be sent</string>

@@ -10,18 +10,23 @@ import android.os.Bundle
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.InputFilter
 import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
+import androidx.core.widget.doAfterTextChanged
 import app.grapheneos.camera.R
 import app.grapheneos.camera.alert.AlertPlan
 import app.grapheneos.camera.alert.AlertSettings
@@ -38,6 +43,7 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.util.TimeZone
 import kotlin.concurrent.thread
 
 /** Everything that can be set up ahead of time. Nothing here is needed to record. */
@@ -227,7 +233,60 @@ class SetupActivity : AppCompatActivity() {
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
+        binding.alertMessage.setOnClickListener { editMessage() }
         binding.alertTest.setOnClickListener { DuressAlert.sendTest(this) }
+    }
+
+    private fun editMessage() {
+        fun field(hint: Int, type: Int, limit: Int, value: String) = EditText(this).apply {
+            setHint(hint)
+            inputType = InputType.TYPE_CLASS_TEXT or type
+            filters = arrayOf(InputFilter.LengthFilter(limit))
+            setText(value)
+        }
+        val name = field(
+            R.string.setup_alert_name, InputType.TYPE_TEXT_VARIATION_PERSON_NAME, AlertPlan.MAX_NAME, alerts.name
+        )
+        val message = field(
+            R.string.setup_alert_message_hint, InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE, AlertPlan.MAX_MESSAGE, alerts.message
+        )
+        val preview = TextView(this)
+        val now = System.currentTimeMillis()
+        // Not where the phone is, which may be on someone else's screen soon after
+        val example = Fix(now, 38.8977, -77.0365, accuracy = 10f)
+        fun showPreview() {
+            val text = AlertPlan.message(
+                name.text.toString(), message.text.toString(), now, example, DuressAlert.folder(this),
+                TimeZone.getDefault()
+            )
+            preview.text = getString(R.string.setup_alert_preview, text)
+        }
+        name.doAfterTextChanged { showPreview() }
+        message.doAfterTextChanged { showPreview() }
+        showPreview()
+        val padding = (24 * resources.displayMetrics.density).toInt()
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.setup_alert_message)
+            .setView(ScrollView(this).apply {
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(padding, padding / 3, padding, 0)
+                    addView(name)
+                    addView(message)
+                    preview.setPadding(0, padding / 2, 0, 0)
+                    addView(preview)
+                })
+            })
+            .setPositiveButton(R.string.setup_alert_save) { _, _ ->
+                alerts.name = name.text.toString()
+                alerts.message = message.text.toString()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setNeutralButton(R.string.setup_alert_reset, null)
+            .show()
+        // Set here, as otherwise it would also close the dialog
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { message.setText(AlertPlan.DEFAULT_MESSAGE) }
     }
 
     private fun duration(seconds: Int) =
@@ -280,6 +339,7 @@ class SetupActivity : AppCompatActivity() {
         binding.alertAllow.isVisible = on && !allowed
         binding.alertDelay.isVisible = on
         binding.alertDelay.text = getString(R.string.setup_alert_delay, duration(alerts.delaySeconds))
+        binding.alertMessage.isVisible = on
         binding.alertTest.isVisible = on && allowed
         if (contacts == shownContacts) return
         shownContacts = contacts

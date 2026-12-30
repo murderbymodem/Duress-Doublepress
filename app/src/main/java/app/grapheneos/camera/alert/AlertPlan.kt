@@ -52,19 +52,36 @@ object AlertPlan {
         else -> delivery.copy(parts = delivery.parts - 1, done = delivery.parts <= 1)
     }
 
-    /** Plain characters only: one that isn't would more than double the number of texts it takes. */
-    fun message(startedMs: Long, fix: Fix?, folder: String?, zone: TimeZone): String = listOfNotNull(
-        "Automatic alert: I started an emergency recording at ${time(startedMs, zone)} and haven't stopped it. " +
-            "I may need help.",
-        fix?.let { place(it, startedMs, zone) } ?: "My location isn't known yet.",
-        folder?.let { "Videos: $it" },
-    ).joinToString(" ")
+    /** What the user can change. The rest is always added, so that no edit can lose the location. */
+    const val DEFAULT_MESSAGE = "I started an emergency recording and haven't stopped it. I may need help."
+    const val MAX_NAME = 40
+    const val MAX_MESSAGE = 300
 
-    fun locationMessage(fix: Fix, zone: TimeZone) =
-        "Automatic alert, continued. " + place(fix, fix.timeMs, zone)
+    fun message(
+        name: String, message: String, startedMs: Long, fix: Fix?, folder: String?, zone: TimeZone,
+    ): String = plain(
+        listOfNotNull(
+            "Automatic alert${from(name)}: ${message.trim().ifEmpty { DEFAULT_MESSAGE }}",
+            "Recording since ${time(startedMs, zone)}.",
+            fix?.let { place(it, startedMs, zone) } ?: "My location isn't known yet.",
+            folder?.let { "Videos: $it" },
+        ).joinToString(" ")
+    )
 
-    const val TEST =
-        "Test from duress-doublepress. In an emergency, a text with my location will come from this number."
+    fun locationMessage(name: String, fix: Fix, zone: TimeZone) =
+        plain("Automatic alert${from(name)}, continued. " + place(fix, fix.timeMs, zone))
+
+    fun testMessage(name: String) = plain(
+        "Test${from(name)}, sent by duress-doublepress. In an emergency, a text with my location will come " +
+            "from this number."
+    )
+
+    private fun from(name: String) = if (name.isBlank()) "" else " from ${name.trim()}"
+
+    /** One curly quote, as keyboards like to type, would more than double the number of texts it takes. */
+    private fun plain(text: String) = text
+        .replace(Regex("[\u2018\u2019]"), "'").replace(Regex("[\u201c\u201d]"), "\"")
+        .replace(Regex("[\u2013\u2014]"), "-").replace("\u2026", "...")
 
     private fun place(fix: Fix, startedMs: Long, zone: TimeZone): String {
         val link = String.format(Locale.US, "https://maps.google.com/?q=%.6f,%.6f", fix.latitude, fix.longitude)
