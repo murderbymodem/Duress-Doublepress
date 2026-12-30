@@ -390,6 +390,8 @@ class DuressActivity : AppCompatActivity() {
                 return true
             }
         })
+        // However long it's held: hands may be slow or unsteady
+        tap.setIsLongpressEnabled(false)
         binding.controls.setOnTouchListener { _, event ->
             pinch.onTouchEvent(event)
             tap.onTouchEvent(event)
