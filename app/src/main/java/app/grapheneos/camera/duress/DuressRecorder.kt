@@ -112,6 +112,7 @@ object DuressRecorder {
     private val zoomPending = AtomicBoolean()
     private var wakeLock: PowerManager.WakeLock? = null
     private var level = 0
+    private var video = VideoFormat.H264
     /** In a row, without both cameras recording in between. */
     private var writeFailures = 0
     private var configured = false
@@ -169,6 +170,7 @@ object DuressRecorder {
             context = app
             if (working.active) return@post
             level = 0
+            video = preferredVideoFormat
             writeFailures = 0
             wantedZoom = 1f
             update { RecorderStatus(active = true) }
@@ -401,7 +403,7 @@ object DuressRecorder {
         startupTime = SystemClock.elapsedRealtime() - startingAt
         Log.i(TAG, "plan at level $level: $plan")
         if (plan == null) {
-            stepDownOrRetry("no usable plan")
+            if (!giveUpHevc()) stepDownOrRetry("no usable plan")
             return
         }
         val previews = HashMap<Side, Preview>()
@@ -413,7 +415,7 @@ object DuressRecorder {
                 updateFeed(feed.side, FeedStatus(FeedState.STARTING, size))
             } catch (e: Exception) {
                 Log.e(TAG, "unable to configure ${feed.side}", e)
-                stepDownOrRetry("configuration failed")
+                if (!giveUpHevc()) stepDownOrRetry("configuration failed")
                 return
             }
         }
@@ -458,7 +460,7 @@ object DuressRecorder {
     private fun sizes(feed: Feed): List<VideoSize> {
         val map = feed.info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val outputs = map?.getOutputSizes(MediaCodec::class.java).orEmpty().toSet()
-        return CapturePlans.SIZES.filter { Size(it.width, it.height) in outputs && encoderSupports(it) }
+        return CapturePlans.SIZES.filter { Size(it.width, it.height) in outputs && encoderSupports(it, video) }
     }
 
     private fun previewSize(feed: Feed, video: VideoSize): Size? =
@@ -503,7 +505,7 @@ object DuressRecorder {
             })
         feed.writer = writer
         val encoder = VideoEncoder(
-            size, writer,
+            size, video, writer,
             onFrame = { feed.encodedAt = SystemClock.elapsedRealtime() },
             onError = { e -> handler.post { if (attempt == generation) onEncoderFailed(feed, e) } }
         )
@@ -573,7 +575,7 @@ object DuressRecorder {
     }
 
     private fun onRecording(feed: Feed, size: VideoSize) {
-        Log.i(TAG, "${feed.side} is recording ${size.label}")
+        Log.i(TAG, "${feed.side} is recording ${size.label} $video")
         if (feeds.all { it.writtenAt != 0L }) writeFailures = 0
         updateFeed(feed.side, FeedStatus(FeedState.RECORDING, size))
         update { if (it.since == 0L) it.copy(since = SystemClock.elapsedRealtime()) else it }
@@ -598,9 +600,19 @@ object DuressRecorder {
         }
     }
 
+    /** The format goes before any resolution does. */
+    private fun giveUpHevc(): Boolean {
+        if (video == VideoFormat.H264) return false
+        video = VideoFormat.H264
+        restartWithNewFiles(0)
+        return true
+    }
+
     /** The phone may not manage two encoders at this size, so try smaller before giving up on one. */
     private fun onEncoderFailed(feed: Feed, e: Exception) {
-        if (level < CapturePlans.LEVEL_LIMITS.lastIndex) {
+        if (giveUpHevc()) {
+            Log.e(TAG, "${feed.side}: HEVC failed, trying H.264", e)
+        } else if (level < CapturePlans.LEVEL_LIMITS.lastIndex) {
             Log.e(TAG, "${feed.side}: encoder failed", e)
             stepDownOrRetry("encoder failed")
         } else {
@@ -651,6 +663,8 @@ object DuressRecorder {
                 now - (if (started) it.encodedAt else it.startedAt) > limit
             }
             if (stalled.isNotEmpty()) {
+                // It may just as well be the encoder that hangs
+                video = VideoFormat.H264
                 stepDownOrRetry("no frames from ${stalled.map { it.side }}")
                 return
             }

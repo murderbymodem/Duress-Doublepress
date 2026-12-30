@@ -9,7 +9,7 @@ data class VideoSize(val width: Int, val height: Int) {
             else -> "${height}p"
         }
 
-    /** H.264 bit rate at 30 fps. */
+    /** H.264 bit rate at 30 fps. See [VideoFormat] for the others. */
     val bitRate
         get() = when {
             pixels >= 3840 * 2160 -> 48_000_000
@@ -18,6 +18,16 @@ data class VideoSize(val width: Int, val height: Int) {
             pixels >= 1280 * 720 -> 10_000_000
             else -> 4_000_000
         }
+}
+
+enum class VideoFormat {
+    /** Much smaller at the same quality, which both storage and backups need. */
+    HEVC,
+
+    /** Plays everywhere and encodes everywhere, for when HEVC doesn't work out. */
+    H264;
+
+    fun bitRate(size: VideoSize) = if (this == HEVC) size.bitRate / 100 * 55 else size.bitRate
 }
 
 /** What to record from each camera that opened, and whether there's also a viewfinder. */

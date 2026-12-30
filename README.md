@@ -24,7 +24,10 @@ tap. Made for the Pixel 9a, 10a and 11 (Android 15 or later).
   See [BACKUP.md](BACKUP.md).
 - **Includes a normal camera**, as a separate icon.
 
-Recordings are H.264 MP4 files in `Movies/Duress`, split every 2 minutes, one file per camera.
+Recordings are HEVC (H.265) MP4 files in `Movies/Duress`, split every 2 minutes, one file per camera.
+HEVC takes a little over half the space of H.264. Some older computers can't play it, and Windows may
+need an add-on; [VLC](https://www.videolan.org/) plays it anywhere. If the phone can't record HEVC, the
+app uses H.264.
 
 ### What the files contain
 

@@ -21,13 +21,27 @@ import kotlin.concurrent.thread
 
 private const val TAG = "DuressEncoders"
 
-/** H.264, which unlike HEVC plays on any computer the footage may have to be shown on. */
-private const val VIDEO_MIME = MediaFormat.MIMETYPE_VIDEO_AVC
+private val VideoFormat.mime
+    get() = when (this) {
+        VideoFormat.HEVC -> MediaFormat.MIMETYPE_VIDEO_HEVC
+        VideoFormat.H264 -> MediaFormat.MIMETYPE_VIDEO_AVC
+    }
+
 const val FRAME_RATE = 30
 
-fun encoderSupports(size: VideoSize): Boolean {
-    val format = MediaFormat.createVideoFormat(VIDEO_MIME, size.width, size.height)
+fun encoderSupports(size: VideoSize, video: VideoFormat): Boolean {
+    val format = MediaFormat.createVideoFormat(video.mime, size.width, size.height)
     return encoders.findEncoderForFormat(format) != null
+}
+
+/** HEVC if the phone has a chip for it, in every size it does H.264: smaller files, not a smaller picture. */
+val preferredVideoFormat by lazy {
+    val hardware = encoders.codecInfos.filter { it.isEncoder && it.isHardwareAccelerated }.map { it.name }.toSet()
+    val capable = CapturePlans.SIZES.filter { encoderSupports(it, VideoFormat.H264) }.all {
+        val format = MediaFormat.createVideoFormat(VideoFormat.HEVC.mime, it.width, it.height)
+        encoders.findEncoderForFormat(format) in hardware
+    }
+    (if (capable) VideoFormat.HEVC else VideoFormat.H264).also { Log.i(TAG, "recording in $it") }
 }
 
 private val encoders by lazy { MediaCodecList(MediaCodecList.REGULAR_CODECS) }
@@ -35,6 +49,7 @@ private val encoders by lazy { MediaCodecList(MediaCodecList.REGULAR_CODECS) }
 /** Encodes whatever is drawn to [surface]. */
 class VideoEncoder(
     size: VideoSize,
+    private val video: VideoFormat,
     private val writer: ClipWriter,
     private val onFrame: () -> Unit,
     private val onError: (Exception) -> Unit,
@@ -43,17 +58,17 @@ class VideoEncoder(
     private val ended = CountDownLatch(1)
     /** Counts calls to [configure], because errors from before a reset can still arrive after it. */
     @Volatile private var configuration = 0
-    private val codec = MediaCodec.createEncoderByType(VIDEO_MIME)
+    private val codec = MediaCodec.createEncoderByType(video.mime)
     val surface: Surface
 
     init {
         try {
             surface = try {
-                configure(size, highProfile = true)
+                configure(size, withProfile = true)
             } catch (e: Exception) {
-                Log.w(TAG, "encoder refused High profile", e)
+                Log.w(TAG, "encoder refused the profile", e)
                 codec.reset()
-                configure(size, highProfile = false)
+                configure(size, withProfile = false)
             }
             codec.start()
         } catch (e: Exception) {
@@ -63,20 +78,27 @@ class VideoEncoder(
         }
     }
 
-    private fun configure(size: VideoSize, highProfile: Boolean): Surface {
+    private fun configure(size: VideoSize, withProfile: Boolean): Surface {
         codec.setCallback(Callback(++configuration), Handler(thread.looper))
-        val format = MediaFormat.createVideoFormat(VIDEO_MIME, size.width, size.height).apply {
+        val format = MediaFormat.createVideoFormat(video.mime, size.width, size.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, size.bitRate)
+            setInteger(MediaFormat.KEY_BIT_RATE, video.bitRate(size))
             setInteger(MediaFormat.KEY_FRAME_RATE, FRAME_RATE)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
-            if (highProfile) {
+            val large = size.pixels > 1920 * 1440
+            if (withProfile && video == VideoFormat.HEVC) {
+                setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.HEVCProfileMain)
+                setInteger(
+                    MediaFormat.KEY_LEVEL,
+                    if (large) CodecProfileLevel.HEVCMainTierLevel51 else CodecProfileLevel.HEVCMainTierLevel5
+                )
+            } else if (withProfile) {
                 setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.AVCProfileHigh)
                 setInteger(
                     MediaFormat.KEY_LEVEL,
-                    if (size.pixels > 1920 * 1440) CodecProfileLevel.AVCLevel51 else CodecProfileLevel.AVCLevel5
+                    if (large) CodecProfileLevel.AVCLevel51 else CodecProfileLevel.AVCLevel5
                 )
             }
         }

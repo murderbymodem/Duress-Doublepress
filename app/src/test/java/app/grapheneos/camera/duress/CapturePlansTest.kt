@@ -41,4 +41,10 @@ class CapturePlansTest {
         assertEquals(CapturePlan(null, uhd, true), CapturePlans.candidates(null, all, 0)[0])
         assertTrue(CapturePlans.candidates(null, null, 0).isEmpty())
     }
+
+    @Test
+    fun hevcTakesLittleMoreThanHalfTheSpace() {
+        assertEquals(26_400_000, VideoFormat.HEVC.bitRate(uhd))
+        assertEquals(48_000_000, VideoFormat.H264.bitRate(uhd))
+    }
 }
