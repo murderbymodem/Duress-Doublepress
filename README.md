@@ -6,8 +6,8 @@ tap. Made for the Pixel 9a, 10a and 11 (Android 15 or later).
 
 - **Starts from the power button.** It can take the place of the camera app that a double press
   opens, including on the lock screen. The app's Settings screen walks through it.
-- **Doesn't draw attention.** Opened by the power button, the screen stays black except for a small red
-  bar at the top, which is there only while video is being saved. Press the power button once more to
+- **Doesn't draw attention.** Opened by the power button, the screen stays black except for the
+  red recording dot, which is there only while video is being saved. Press the power button once more to
   see the picture. Opened by its icon, the app shows the picture at once. Android's own green camera
   dot can't be hidden.
 - **Keeps recording** when the screen is locked or another app is opened. Hold the stop button for a

@@ -9,6 +9,7 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
@@ -46,7 +47,7 @@ import app.grapheneos.camera.util.CameraControl
 /**
  * Records from the moment it's opened. Only the phone's owner can end it, by holding the stop button.
  *
- * Opened by the power button, the screen stays black but for a red bar until the button is pressed again.
+ * Opened by the power button, the screen stays black but for the red dot until the button is pressed again.
  */
 class DuressActivity : AppCompatActivity() {
     private lateinit var binding: ActivityDuressBinding
@@ -87,14 +88,15 @@ class DuressActivity : AppCompatActivity() {
         binding = ActivityDuressBinding.inflate(layoutInflater)
         setContentView(binding.root)
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
-            val bars = insets.getInsets(
+            // Also while the status bar is hidden, so that nothing moves when it returns
+            val bars = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val margin = (16 * resources.displayMetrics.density).toInt()
             binding.controls.updatePadding(top = bars.top + margin, bottom = bars.bottom + margin)
-            binding.cover.updatePadding(top = insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top)
             insets
         }
+        binding.root.viewTreeObserver.addOnGlobalLayoutListener(::placeStealthDot)
         setUpStop()
         setUpZoom()
         onBackPressedDispatcher.addCallback(this, stealthBack)
@@ -238,6 +240,14 @@ class DuressActivity : AppCompatActivity() {
         }
     }
 
+    /** Exactly over the dot that the picture has, wherever the timer's width puts that. */
+    private fun placeStealthDot() {
+        val place = Rect()
+        binding.root.offsetDescendantRectToMyCoords(binding.dot, place)
+        binding.stealthDot.translationX = place.left.toFloat()
+        binding.stealthDot.translationY = place.top.toFloat()
+    }
+
     private val stealthBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {}
     }
@@ -312,7 +322,7 @@ class DuressActivity : AppCompatActivity() {
         val recording = listOf(status.rear, status.front).any { it.state == FeedState.RECORDING }
         // The dot must never claim a recording that isn't happening
         binding.dot.visibility = if (recording) View.VISIBLE else View.INVISIBLE
-        binding.stealthBar.visibility = if (recording) View.VISIBLE else View.INVISIBLE
+        binding.stealthDot.visibility = if (recording) View.VISIBLE else View.INVISIBLE
         binding.timer.text = if (recording) {
             DateUtils.formatElapsedTime((SystemClock.elapsedRealtime() - status.since) / 1000)
         } else {
