@@ -22,7 +22,7 @@
             android:id="@+id/timer_row"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/incident_pill"
+            android:background="@drawable/duress_pill"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="16dp"
@@ -36,7 +36,7 @@
                 android:layout_width="14dp"
                 android:layout_height="14dp"
                 android:layout_marginEnd="10dp"
-                android:background="@drawable/incident_dot" />
+                android:background="@drawable/duress_dot" />
 
             <TextView
                 android:id="@+id/timer"
@@ -53,7 +53,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@drawable/incident_pill"
+            android:background="@drawable/duress_pill"
             android:gravity="center"
             android:paddingHorizontal="16dp"
             android:paddingVertical="6dp"
@@ -76,8 +76,8 @@
             android:id="@+id/stop"
             android:layout_width="match_parent"
             android:layout_height="72dp"
-            android:backgroundTint="@color/incident_red"
-            android:text="@string/incident_hold_to_stop"
+            android:backgroundTint="@color/duress_red"
+            android:text="@string/duress_hold_to_stop"
             android:textColor="@android:color/white"
             android:textSize="20sp"
             app:layout_constraintBottom_toBottomOf="parent" />
@@ -117,8 +117,8 @@
             android:id="@+id/again"
             android:layout_width="match_parent"
             android:layout_height="72dp"
-            android:backgroundTint="@color/incident_red"
-            android:text="@string/incident_record_again"
+            android:backgroundTint="@color/duress_red"
+            android:text="@string/duress_record_again"
             android:textColor="@android:color/white"
             android:textSize="20sp" />
 
@@ -128,7 +128,7 @@
             android:layout_width="match_parent"
             android:layout_height="60dp"
             android:layout_marginTop="12dp"
-            android:text="@string/incident_view" />
+            android:text="@string/duress_view" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/setup"
@@ -136,6 +136,6 @@
             android:layout_width="match_parent"
             android:layout_height="60dp"
             android:layout_marginTop="8dp"
-            android:text="@string/incident_setup" />
+            android:text="@string/duress_setup" />
     </LinearLayout>
 </FrameLayout>

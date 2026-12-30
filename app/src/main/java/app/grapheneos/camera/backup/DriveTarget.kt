@@ -154,7 +154,7 @@ class DriveTarget(
 
     companion object {
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
-        const val FOLDER = "Incident recordings"
+        const val FOLDER = "Duress recordings"
         private val JSON = "application/json; charset=UTF-8".toMediaType()
         private const val FOLDER_TYPE = "application/vnd.google-apps.folder"
     }

@@ -1,4 +1,4 @@
-package app.grapheneos.camera.incident
+package app.grapheneos.camera.duress
 
 import android.accounts.AccountManager
 import android.content.Intent

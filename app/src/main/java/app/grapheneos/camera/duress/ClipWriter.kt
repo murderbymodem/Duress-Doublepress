@@ -1,4 +1,4 @@
-package app.grapheneos.camera.incident
+package app.grapheneos.camera.duress
 
 import android.content.ContentValues
 import android.content.Context
@@ -222,7 +222,7 @@ class ClipWriter(
 
     companion object {
         private const val TAG = "ClipWriter"
-        const val FOLDER = "Incidents"
+        const val FOLDER = "Duress"
         const val CLIP_US = 2 * 60 * 1_000_000L
         private const val SYNC_US = 2_000_000L
         private const val MIN_FREE_BYTES = 300_000_000L

@@ -12,7 +12,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import app.grapheneos.camera.R
-import app.grapheneos.camera.incident.SetupActivity
+import app.grapheneos.camera.duress.SetupActivity
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.IOException

@@ -14,12 +14,12 @@ tap. Made for the Pixel 9a, 10a and 11 (Android 15 or later).
   See [BACKUP.md](BACKUP.md).
 - **Includes a normal camera**, as a separate icon.
 
-Recordings are H.264 MP4 files in `Movies/Incidents`, split every 2 minutes, one file per camera.
+Recordings are H.264 MP4 files in `Movies/Duress`, split every 2 minutes, one file per camera.
 
 ## Building
 
 `./gradlew assembleDebug`, with JDK 17 and the Android SDK. The recorder is in
-`app/src/main/java/app/grapheneos/camera/incident`, the backup in `.../backup`.
+`app/src/main/java/app/grapheneos/camera/duress`, the backup in `.../backup`.
 
 ## Credits
 

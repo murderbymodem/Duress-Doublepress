@@ -44,14 +44,14 @@
         tools:ignore="UnusedAttribute">
 
         <!--
-          Opening this records an incident, no questions asked. It answers every way Android has of
+          Opening this starts recording, no questions asked. It answers every way Android has of
           starting a camera app, which is what the double press of the power button does: the plain
           action when the phone is unlocked and the _SECURE one on top of the lock screen.
         -->
         <activity
-            android:name=".incident.IncidentActivity"
-            android:label="@string/incident_app_name"
-            android:icon="@mipmap/ic_incident"
+            android:name=".duress.DuressActivity"
+            android:label="@string/duress_app_name"
+            android:icon="@mipmap/ic_duress"
             android:launchMode="singleTask"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:screenOrientation="portrait"
@@ -76,13 +76,13 @@
         </activity>
 
         <activity
-            android:name=".incident.SetupActivity"
+            android:name=".duress.SetupActivity"
             android:label="@string/setup_title"
             android:theme="@style/Theme.App"
             android:exported="false"/>
 
         <service
-            android:name=".incident.IncidentService"
+            android:name=".duress.DuressService"
             android:foregroundServiceType="camera|microphone"
             android:exported="false"/>
 

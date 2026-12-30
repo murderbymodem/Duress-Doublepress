@@ -1,4 +1,4 @@
-package app.grapheneos.camera.incident
+package app.grapheneos.camera.duress
 
 import android.annotation.SuppressLint
 import android.media.AudioFormat
@@ -19,7 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-private const val TAG = "IncidentEncoders"
+private const val TAG = "DuressEncoders"
 
 /** H.264, which unlike HEVC plays on any computer the footage may have to be shown on. */
 private const val VIDEO_MIME = MediaFormat.MIMETYPE_VIDEO_AVC
@@ -183,7 +183,7 @@ class AudioCapture(private val onStarted: () -> Unit, private val onError: (Exce
         }
     }
 
-    @SuppressLint("MissingPermission") // checked by IncidentRecorder
+    @SuppressLint("MissingPermission") // checked by DuressRecorder
     private fun openMicrophone(): AudioRecord {
         for (mask in intArrayOf(AudioFormat.CHANNEL_IN_STEREO, AudioFormat.CHANNEL_IN_MONO)) {
             val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, mask, AudioFormat.ENCODING_PCM_16BIT)

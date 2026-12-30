@@ -18,7 +18,7 @@ for whoever builds the app, and it is free. No key or secret goes into the sourc
 4. Set the publishing status to **In production**. Access granted while it is "Testing" expires
    after 7 days, and backups would then silently depend on you signing in again.
 5. Create an **OAuth client ID** of type **Android** with
-   - package name `app.incidentrecorder` (`app.incidentrecorder.dev` for debug builds)
+   - package name `app.duressdoublepress` (`app.duressdoublepress.dev` for debug builds)
    - the SHA-1 fingerprint of the key the app is signed with:
 
      ```

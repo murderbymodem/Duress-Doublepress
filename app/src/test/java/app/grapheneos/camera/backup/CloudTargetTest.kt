@@ -182,7 +182,7 @@ class CloudTargetTest {
         val url = server.url("/dav/").toString()
         WebDavTarget(url, "u", "p").upload(clip, session) { false }
         assertEquals(
-            listOf("MKCOL" to "/dav/IncidentRecordings", "PUT" to "/dav/IncidentRecordings/${clip.name}"), requests
+            listOf("MKCOL" to "/dav/DuressRecordings", "PUT" to "/dav/DuressRecordings/${clip.name}"), requests
         )
         assertArrayEquals(bytes, received)
         assertThrows(NeedsAttention::class.java) { WebDavTarget(url, "u", "wrong").prepare() }

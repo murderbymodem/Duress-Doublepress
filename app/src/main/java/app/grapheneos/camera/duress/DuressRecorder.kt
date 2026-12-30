@@ -1,4 +1,4 @@
-package app.grapheneos.camera.incident
+package app.grapheneos.camera.duress
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -36,7 +36,7 @@ enum class StopReason { USER, STORAGE_FULL }
 data class FeedStatus(val state: FeedState = FeedState.OFF, val size: VideoSize? = null)
 
 data class RecorderStatus(
-    /** Whether an incident is being recorded, including while cameras are (re)starting. */
+    /** Whether a recording is under way, including while cameras are (re)starting. */
     val active: Boolean = false,
     /** [SystemClock.elapsedRealtime] of the first recorded frame, 0 before it. */
     val since: Long = 0,
@@ -54,17 +54,17 @@ data class RecorderStatus(
 class Preview(val texture: SurfaceTexture, val size: Size, val sensorOrientation: Int)
 
 /**
- * Records both cameras for as long as an incident lasts.
+ * Records both cameras until told to stop.
  *
  * It belongs to the process rather than to an activity: covering the screen, locking the phone or
- * leaving the app must not interrupt a recording. [IncidentService] keeps the process alive.
+ * leaving the app must not interrupt a recording. [DuressService] keeps the process alive.
  *
  * Everything below runs on [handler]'s thread, apart from [status], which is published on the main
  * thread.
  */
 @SuppressLint("StaticFieldLeak") // holds the application context
-object IncidentRecorder {
-    private const val TAG = "IncidentRecorder"
+object DuressRecorder {
+    private const val TAG = "DuressRecorder"
     private const val OPEN_TIMEOUT = 3000L
     private const val FIRST_FRAME_TIMEOUT = 4000L
     /** Once there's nothing left to step down to, restarting too eagerly only loses footage. */
@@ -72,7 +72,7 @@ object IncidentRecorder {
     private const val STALL_TIMEOUT = 5000L
     private const val RETRY_DELAY = 1500L
 
-    private val thread = HandlerThread("incident").apply { start() }
+    private val thread = HandlerThread("duress").apply { start() }
     private val handler = Handler(thread.looper)
     private val executor = Executor { handler.post(it) }
     private val main = Handler(Looper.getMainLooper())
@@ -154,9 +154,9 @@ object IncidentRecorder {
             if (working.active) return@post
             level = 0
             update { RecorderStatus(active = true) }
-            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "incident:recording").apply {
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "duress:recording").apply {
                 setReferenceCounted(false)
-                @SuppressLint("WakelockTimeout") // an incident has no maximum length
+                @SuppressLint("WakelockTimeout") // a recording has no maximum length
                 acquire()
             }
             orientationListener = object : OrientationEventListener(app) {

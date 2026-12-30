@@ -1,4 +1,4 @@
-package app.grapheneos.camera.incident
+package app.grapheneos.camera.duress
 
 /** A video size, free of Android types so that the choice of sizes can be unit tested. */
 data class VideoSize(val width: Int, val height: Int) {

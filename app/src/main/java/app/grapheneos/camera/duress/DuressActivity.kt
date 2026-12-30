@@ -1,4 +1,4 @@
-package app.grapheneos.camera.incident
+package app.grapheneos.camera.duress
 
 import android.Manifest
 import android.animation.Animator
@@ -27,12 +27,12 @@ import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import app.grapheneos.camera.R
-import app.grapheneos.camera.databinding.ActivityIncidentBinding
+import app.grapheneos.camera.databinding.ActivityDuressBinding
 import app.grapheneos.camera.ui.activities.InAppGallery
 
 /** Records from the moment it's opened. Only holding the stop button ends it. */
-class IncidentActivity : AppCompatActivity() {
-    private lateinit var binding: ActivityIncidentBinding
+class DuressActivity : AppCompatActivity() {
+    private lateinit var binding: ActivityDuressBinding
     private var status = RecorderStatus()
     private var previews = emptyMap<Side, Preview>()
     private var shownPreviews = emptyMap<Side, Preview>()
@@ -58,12 +58,12 @@ class IncidentActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before inflating anything: this is what the app is for
         val record = shouldRecord(intent) && savedInstanceState?.getBoolean(KEY_STOPPED) != true
-        if (record && canRecord()) IncidentRecorder.start(this)
+        if (record && canRecord()) DuressRecorder.start(this)
 
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        binding = ActivityIncidentBinding.inflate(layoutInflater)
+        binding = ActivityDuressBinding.inflate(layoutInflater)
         setContentView(binding.root)
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(
@@ -97,7 +97,7 @@ class IncidentActivity : AppCompatActivity() {
 
     private fun begin() {
         if (canRecord()) {
-            IncidentRecorder.start(this)
+            DuressRecorder.start(this)
             return
         }
         val request = {
@@ -117,7 +117,7 @@ class IncidentActivity : AppCompatActivity() {
         super.onStart()
         showingOther = false
         visible = true
-        IncidentRecorder.addListener(listener)
+        DuressRecorder.addListener(listener)
         tick.run()
     }
 
@@ -128,8 +128,8 @@ class IncidentActivity : AppCompatActivity() {
 
     /** Android only lets an app that's on screen arrange to use the camera off screen. */
     private fun keepAlive() {
-        if (IncidentRecorder.status.active && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            IncidentService.start(this)
+        if (DuressRecorder.status.active && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            DuressService.start(this)
         }
     }
 
@@ -137,9 +137,9 @@ class IncidentActivity : AppCompatActivity() {
         super.onStop()
         visible = false
         showPreviews(emptyMap())
-        IncidentRecorder.removeListener(listener)
+        DuressRecorder.removeListener(listener)
         binding.root.removeCallbacks(tick)
-        if (!IncidentRecorder.status.active && !showingOther && !isChangingConfigurations) {
+        if (!DuressRecorder.status.active && !showingOther && !isChangingConfigurations) {
             // So that the next time it's opened, however that happens, it records
             finish()
         }
@@ -147,7 +147,7 @@ class IncidentActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(KEY_STOPPED, !IncidentRecorder.status.active)
+        outState.putBoolean(KEY_STOPPED, !DuressRecorder.status.active)
     }
 
     private fun whenUnlocked(action: () -> Unit) {
@@ -183,33 +183,33 @@ class IncidentActivity : AppCompatActivity() {
         binding.controls.isVisible = busy
         binding.stopped.isVisible = !busy
         binding.stop.isEnabled = status.active
-        binding.stop.setText(if (status.finishing) R.string.incident_saving else R.string.incident_hold_to_stop)
+        binding.stop.setText(if (status.finishing) R.string.duress_saving else R.string.duress_hold_to_stop)
         binding.feeds.text = listOfNotNull(
-            describe(R.string.incident_rear, status.rear),
-            describe(R.string.incident_front, status.front),
+            describe(R.string.duress_rear, status.rear),
+            describe(R.string.duress_front, status.front),
             getString(
-                if (status.audio) R.string.incident_mic else R.string.incident_feed_failed,
-                getString(R.string.incident_mic)
+                if (status.audio) R.string.duress_mic else R.string.duress_feed_failed,
+                getString(R.string.duress_mic)
             ),
         ).joinToString("  ·  ")
         binding.message.setText(
             when {
-                !canRecord() -> R.string.incident_permission
-                status.stopReason == StopReason.STORAGE_FULL -> R.string.incident_stopped_full
-                else -> R.string.incident_stopped
+                !canRecord() -> R.string.duress_permission
+                status.stopReason == StopReason.STORAGE_FULL -> R.string.duress_stopped_full
+                else -> R.string.duress_stopped
             }
         )
         binding.again.setText(
-            if (canRecord()) R.string.incident_record_again else R.string.incident_permission_button
+            if (canRecord()) R.string.duress_record_again else R.string.duress_permission_button
         )
         showTimer()
     }
 
     private fun describe(name: Int, feed: FeedStatus): String? = when (feed.state) {
         FeedState.OFF -> null
-        FeedState.STARTING -> getString(R.string.incident_feed_starting, getString(name))
-        FeedState.RECORDING -> getString(R.string.incident_feed_recording, getString(name), feed.size?.label)
-        FeedState.FAILED -> getString(R.string.incident_feed_failed, getString(name))
+        FeedState.STARTING -> getString(R.string.duress_feed_starting, getString(name))
+        FeedState.RECORDING -> getString(R.string.duress_feed_recording, getString(name), feed.size?.label)
+        FeedState.FAILED -> getString(R.string.duress_feed_failed, getString(name))
     }
 
     private fun showTimer() {
@@ -219,7 +219,7 @@ class IncidentActivity : AppCompatActivity() {
         binding.timer.text = if (recording) {
             DateUtils.formatElapsedTime((SystemClock.elapsedRealtime() - status.since) / 1000)
         } else {
-            getString(if (status.finishing) R.string.incident_saving else R.string.incident_starting)
+            getString(if (status.finishing) R.string.duress_saving else R.string.duress_starting)
         }
     }
 
@@ -233,7 +233,7 @@ class IncidentActivity : AppCompatActivity() {
             if (preview != null) container.addView(createPreview(preview))
         }
         shownPreviews = wanted
-        IncidentRecorder.setVisiblePreviews(wanted.values.toSet())
+        DuressRecorder.setVisiblePreviews(wanted.values.toSet())
     }
 
     private fun createPreview(preview: Preview) = TextureView(this).apply {
@@ -263,7 +263,7 @@ class IncidentActivity : AppCompatActivity() {
     @SuppressLint("ClickableViewAccessibility") // accessibility services use the click listener
     private fun setUpStop() {
         var hold: ValueAnimator? = null
-        binding.stop.setOnClickListener { IncidentRecorder.stop() }
+        binding.stop.setOnClickListener { DuressRecorder.stop() }
         binding.stop.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -297,7 +297,7 @@ class IncidentActivity : AppCompatActivity() {
 
     private val stopAfterHold = Runnable {
         binding.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        IncidentRecorder.stop()
+        DuressRecorder.stop()
     }
 
     // endregion

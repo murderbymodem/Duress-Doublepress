@@ -40,7 +40,7 @@ class WebDavTarget(url: String, user: String, password: String) : CloudTarget {
     }
 
     companion object {
-        const val FOLDER = "IncidentRecordings"
+        const val FOLDER = "DuressRecordings"
 
         /** The password goes with every request, so nothing but HTTPS will do. */
         fun isAcceptable(url: String): Boolean = url.toHttpUrlOrNull()?.isHttps == true

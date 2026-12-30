@@ -535,7 +535,7 @@ object CapturedItems {
             return null
         }
 
-        // Incident recordings name the camera after the timestamp
+        // Recordings of both cameras name the camera after the timestamp
         val stampEnd = when {
             fileName.startsWith("_REAR", end - "_REAR".length) -> end - "_REAR".length
             fileName.startsWith("_FRONT", end - "_FRONT".length) -> end - "_FRONT".length

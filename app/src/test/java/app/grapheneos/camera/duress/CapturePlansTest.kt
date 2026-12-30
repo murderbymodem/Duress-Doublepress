@@ -1,4 +1,4 @@
-package app.grapheneos.camera.incident
+package app.grapheneos.camera.duress
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

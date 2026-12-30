@@ -15,6 +15,6 @@
     <color name="qr_result_background">#E1E3E5</color>
 
     <color name="red">#ff0000</color>
-    <color name="incident_red">#E53935</color>
-    <color name="incident_icon_background">#C62828</color>
+    <color name="duress_red">#E53935</color>
+    <color name="duress_icon_background">#C62828</color>
 </resources>

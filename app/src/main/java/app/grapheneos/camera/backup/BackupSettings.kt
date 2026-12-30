@@ -28,7 +28,7 @@ class BackupSettings(private val context: Context) : DriveTarget.FolderStore {
         get() = Provider.entries.find { it.name == prefs.getString("provider", null) } ?: Provider.NONE
         private set(value) = prefs.edit { putString("provider", value.name) }
 
-    /** Off by default: getting footage off the phone during an incident is the point. */
+    /** Off by default: getting footage off the phone while recording is the point. */
     var wifiOnly: Boolean
         get() = prefs.getBoolean("wifi_only", false)
         set(value) = prefs.edit { putBoolean("wifi_only", value) }
