@@ -48,8 +48,8 @@ android {
         applicationId = "app.incidentrecorder"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -62,12 +62,12 @@ android {
             if (useKeystoreProperties) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            resValue("string", "app_name", "Incident Camera")
+            resValue("string", "app_name", "duress-doublepress")
         }
 
         getByName("debug") {
             applicationIdSuffix = ".dev"
-            resValue("string", "app_name", "Incident Camera d")
+            resValue("string", "app_name", "duress-doublepress d")
             // isDebuggable = false
         }
 

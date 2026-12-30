@@ -239,7 +239,7 @@
     <string name="invalid_photo_quality_value">Invalid value set for photo quality</string>
 
     <!-- Incident recording -->
-    <string name="incident_app_name">Incident Recorder</string>
+    <string name="incident_app_name">duress-doublepress</string>
     <string name="normal_camera_name">Camera (normal)</string>
     <string name="incident_channel">Recording in progress</string>
     <string name="incident_recording">Recording an incident</string>
@@ -262,8 +262,8 @@
 
     <string name="setup_title">Power button and backup</string>
     <string name="setup_power">Double press of the power button</string>
-    <string name="setup_power_ready">Starts Incident Recorder, also from the lock screen. Check that Settings → System → Gestures → “Double press power button” is on and set to Camera.</string>
-    <string name="setup_power_choose">More than one camera app is installed, so Android has to be told which to use. Tap below, pick Incident Recorder and choose “Always”. Then lock the phone, double press the power button and, if asked, choose it again.</string>
+    <string name="setup_power_ready">Starts duress-doublepress, also from the lock screen. Check that Settings → System → Gestures → “Double press power button” is on and set to Camera.</string>
+    <string name="setup_power_choose">More than one camera app is installed, so Android has to be told which to use. Tap below, pick duress-doublepress and choose “Always”. Then lock the phone, double press the power button and, if asked, choose it again.</string>
     <string name="setup_power_reserved">Pixel phones may reserve the double press for Pixel Camera. Try it now: if Pixel Camera opens, tap below and choose Disable, then come back here. This app also includes a normal camera, and you can enable Pixel Camera again at any time.</string>
     <string name="setup_power_choose_button">Choose the camera app</string>
     <string name="setup_power_reserved_button">Open Pixel Camera’s app info</string>

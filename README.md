@@ -1,4 +1,4 @@
-# Incident Recorder
+# duress-doublepress
 
 An Android app for emergencies. Opening it immediately records video from the rear and front cameras
 at once, with sound, at the highest resolution the phone can manage. Nothing to choose, nothing to
