@@ -358,6 +358,7 @@ object DuressRecorder {
         update(previews) { it }
     }
 
+    @SuppressLint("MissingPermission") // as above, and a refusal is caught
     private fun choosePlan(): CapturePlan? {
         val rear = feeds.find { it.side == Side.REAR }
         val front = feeds.find { it.side == Side.FRONT }
