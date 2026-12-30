@@ -438,7 +438,7 @@ object DuressRecorder {
                 feed.lastFrameAt = SystemClock.elapsedRealtime()
                 if (first) handler.post { if (attempt == generation) onRecording(feed, size) }
             },
-            onError = { e -> handler.post { if (attempt == generation) onFeedFailed(feed, "encoder failed", e) } }
+            onError = { e -> handler.post { if (attempt == generation) onEncoderFailed(feed, e) } }
         )
         feed.encoder = encoder
         audio?.addWriter(writer)
@@ -520,6 +520,16 @@ object DuressRecorder {
             handler.postDelayed(retry, RETRY_DELAY)
         } else {
             configureWhenOpen()
+        }
+    }
+
+    /** The phone may not manage two encoders at this size, so try smaller before giving up on one. */
+    private fun onEncoderFailed(feed: Feed, e: Exception) {
+        if (level < CapturePlans.LEVEL_LIMITS.lastIndex) {
+            Log.e(TAG, "${feed.side}: encoder failed", e)
+            stepDownOrRetry("encoder failed")
+        } else {
+            onFeedFailed(feed, "encoder failed", e)
         }
     }
 

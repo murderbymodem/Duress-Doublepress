@@ -41,6 +41,8 @@ class VideoEncoder(
 ) {
     private val thread = HandlerThread("video-encoder").apply { start() }
     private val ended = CountDownLatch(1)
+    /** Counts calls to [configure], because errors from before a reset can still arrive after it. */
+    @Volatile private var configuration = 0
     private val codec = MediaCodec.createEncoderByType(VIDEO_MIME)
     val surface: Surface
 
@@ -62,7 +64,7 @@ class VideoEncoder(
     }
 
     private fun configure(size: VideoSize, highProfile: Boolean): Surface {
-        codec.setCallback(callback, Handler(thread.looper))
+        codec.setCallback(Callback(++configuration), Handler(thread.looper))
         val format = MediaFormat.createVideoFormat(VIDEO_MIME, size.width, size.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, size.bitRate)
@@ -82,7 +84,7 @@ class VideoEncoder(
         return codec.createInputSurface()
     }
 
-    private val callback get() = object : MediaCodec.Callback() {
+    private inner class Callback(private val mine: Int) : MediaCodec.Callback() {
         override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {}
 
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
@@ -112,6 +114,7 @@ class VideoEncoder(
 
         override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
             Log.e(TAG, "video encoder failed", e)
+            if (mine != configuration) return
             ended.countDown()
             onError(e)
         }
