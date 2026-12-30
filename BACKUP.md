@@ -3,8 +3,14 @@
 Backup is off until you turn it on in the app: stop a recording, then tap
 **Settings**. Recordings always stay on the phone as well.
 
-Recordings are split into 2 minute clips. Each clip uploads as soon as it is finished, while
-recording continues. Uploads resume after a lost connection, a restart or a crash.
+The phone keeps each recording as one file per camera. The cloud gets the same video, at full quality, in
+pieces of about 30 seconds, each uploaded while recording continues. Every recording has its own folder, and
+every piece is a video that plays by itself. Uploads resume after a lost connection, a restart or a crash.
+
+On a slow connection the rear camera goes first, and the latest recording before older ones.
+
+To join pieces again without losing quality, list them in order in a text file, one `file 'name.mp4'` per
+line, and use [ffmpeg](https://ffmpeg.org/): `ffmpeg -f concat -i list.txt -c copy joined.mp4`.
 
 ## Google Drive
 
@@ -34,7 +40,7 @@ few hours to apply.
 No registration needed. Create an app password on the server and enter it with the WebDAV address,
 for Nextcloud `https://<server>/remote.php/dav/files/<user name>`. The password is stored encrypted
 with a key held in the phone's keystore. WebDAV has no standard way to resume, so an interrupted
-clip starts over.
+piece starts over.
 
 ## Adding another service
 

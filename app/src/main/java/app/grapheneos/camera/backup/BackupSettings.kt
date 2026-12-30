@@ -33,9 +33,11 @@ class BackupSettings(private val context: Context) : DriveTarget.FolderStore {
         get() = prefs.getBoolean("wifi_only", false)
         set(value) = prefs.edit { putBoolean("wifi_only", value) }
 
-    override var folderId: String?
-        get() = prefs.getString("drive_folder", null)
-        set(value) = prefs.edit { putString("drive_folder", value) }
+    override fun getFolder(name: String): String? = prefs.getString(FOLDERS + name, null)
+    override fun setFolder(name: String, id: String) = prefs.edit { putString(FOLDERS + name, id) }
+    override fun forgetFolders() = prefs.edit {
+        prefs.all.keys.filter { it.startsWith(FOLDERS) }.forEach(::remove)
+    }
 
     /** Why backups are stuck until the user does something. */
     var problem: String?
@@ -47,7 +49,7 @@ class BackupSettings(private val context: Context) : DriveTarget.FolderStore {
     val webDavUser: String? get() = prefs.getString("webdav_user", null)
 
     fun useDrive(account: String) {
-        if (account != this.account) folderId = null
+        if (account != this.account) forgetFolders()
         prefs.edit { putString("drive_account", account) }
         problem = null
         provider = Provider.DRIVE
@@ -107,6 +109,7 @@ class BackupSettings(private val context: Context) : DriveTarget.FolderStore {
     }
 
     companion object {
+        private const val FOLDERS = "drive_folder"
         private const val KEY = "backup"
         private const val CIPHER = "AES/GCM/NoPadding"
 

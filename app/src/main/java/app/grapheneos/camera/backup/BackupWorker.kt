@@ -13,13 +13,16 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import app.grapheneos.camera.R
 import app.grapheneos.camera.duress.SetupActivity
+import app.grapheneos.camera.duress.Mp4
+import java.io.ByteArrayInputStream
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import java.io.SequenceInputStream
 import java.util.concurrent.TimeUnit
 
-/** Uploads finished clips, oldest first, until none are left. */
+/** Uploads finished pieces until none are left. */
 class BackupWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     private val settings = BackupSettings(context)
     private val notifications = context.getSystemService(NotificationManager::class.java)
@@ -64,28 +67,40 @@ class BackupWorker(context: Context, parameters: WorkerParameters) : Worker(cont
         }
     }
 
-    private fun next() = BackupQueue.entries(applicationContext).firstOrNull { it.ready }
+    private fun next() = BackupQueue.next(applicationContext)
 
     private inner class Source(private val entry: BackupQueue.Entry) : ClipSource {
-        private fun descriptor() = applicationContext.contentResolver.openFileDescriptor(entry.uri, "r")
-            ?: throw FileNotFoundException(entry.name)
+        private fun descriptor() = BackupQueue.openFile(applicationContext, entry.uri, "r")
 
         override val name get() = entry.name
-        override val size = descriptor().use { it.statSize }
+        override val folder get() = entry.folder
+        private val header: ByteArray
+        private val end: Long
+        override val size get() = header.size + end - entry.start
 
         init {
-            // Opened, but cut short before anything was written
-            if (size == 0L) throw FileNotFoundException(entry.name)
+            descriptor().use {
+                end = if (entry.end < 0) it.statSize else entry.end
+                // Opened, but cut short before anything was written, or no longer the same file
+                if (end <= entry.start || end > it.statSize) throw FileNotFoundException(entry.name)
+                header = if (entry.end < 0) ByteArray(0) else {
+                    Mp4.pieceHeader(FileInputStream(it.fileDescriptor).channel, entry.start, end, entry.header)
+                }
+            }
         }
 
         override fun open(offset: Long): InputStream {
             val descriptor = descriptor()
-            return object : FileInputStream(descriptor.fileDescriptor) {
+            val file = object : FileInputStream(descriptor.fileDescriptor) {
                 override fun close() {
                     super.close()
                     descriptor.close()
                 }
-            }.apply { channel.position(offset) }
+            }
+            val inFile = offset - header.size
+            file.channel.position(entry.start + maxOf(inFile, 0))
+            if (inFile >= 0) return file
+            return SequenceInputStream(ByteArrayInputStream(header, offset.toInt(), -inFile.toInt()), file)
         }
     }
 

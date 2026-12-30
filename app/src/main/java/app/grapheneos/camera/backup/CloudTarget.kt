@@ -12,6 +12,8 @@ import okio.BufferedSink
 /** A finished clip, readable from any offset so that uploads can resume. */
 interface ClipSource {
     val name: String
+    /** Within the app's own folder, or empty to put it there directly. */
+    val folder: String get() = ""
     val size: Long
     fun open(offset: Long): InputStream
 }

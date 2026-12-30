@@ -255,6 +255,16 @@
     <string name="duress_feed_failed">%1$s not recording</string>
     <string name="duress_hold_to_stop">Hold to stop</string>
     <string name="duress_stop_title">Stop recording?</string>
+    <plurals name="duress_alert_in">
+        <item quantity="one">Texting %1$d person in %2$s</item>
+        <item quantity="other">Texting %1$d people in %2$s</item>
+    </plurals>
+    <plurals name="duress_alert_sent">
+        <item quantity="one">Alert sent to %1$d person</item>
+        <item quantity="other">Alert sent to %1$d people</item>
+    </plurals>
+    <string name="duress_alert_sending">Sending alert: %1$d of %2$d sent</string>
+    <string name="duress_cancel_alert">Cancel the alert</string>
     <string name="duress_saving">Saving…</string>
     <string name="duress_stopped">Recording saved</string>
     <string name="duress_stopped_full">Stopped: the phone is out of storage. Everything recorded so far is saved.</string>
@@ -272,12 +282,35 @@
     <string name="setup_power_choose_button">Choose the camera app</string>
     <string name="setup_power_reserved_button">Open Pixel Camera’s app info</string>
     <string name="setup_location">Location in the videos</string>
-    <string name="setup_location_on">On. Each clip says where it was recorded, as well as when. Anyone you give a clip to can read that.</string>
-    <string name="setup_location_approximate">Approximate only. Tap below and turn on “Use precise location” to save exactly where a clip was recorded.</string>
-    <string name="setup_location_off">Off. Clips say when they were recorded, but not where. To add that, allow location below.</string>
-    <string name="setup_location_disabled">Location is turned off for the whole phone, so clips don’t say where they were recorded.</string>
+    <string name="setup_location_on">On. Each recording says where it was made, as well as when. Anyone you give one to can read that.</string>
+    <string name="setup_location_approximate">Approximate only. Tap below and turn on “Use precise location” to save exactly where a recording was made.</string>
+    <string name="setup_location_off">Off. Recordings say when they were made, but not where. To add that, allow location below.</string>
+    <string name="setup_location_disabled">Location is turned off for the whole phone, so recordings don’t say where they were made.</string>
     <string name="setup_location_button">Allow precise location</string>
     <string name="setup_location_settings">Open location settings</string>
+    <string name="setup_alert">Automatic alert</string>
+    <string name="setup_alert_off">Off. Add people here, and they get a text message with your location whenever a recording isn’t stopped in time.</string>
+    <string name="setup_alert_on">On. If you don’t stop a recording within %1$s, these people get a text message with your location. Stopping takes your fingerprint, face or PIN.</string>
+    <string name="setup_alert_drive">It also has a link to your Google Drive folder “Duress recordings”. Share that folder with them in the Drive app, or they can’t open it.</string>
+    <string name="setup_alert_blocked">Not working: this app isn’t allowed to send text messages.</string>
+    <string name="setup_alert_allow">Allow text messages</string>
+    <string name="setup_alert_restricted">Android blocks this for apps that weren’t installed from an app store. To allow it, open the app’s info and:\n\n1. Tap ⋮ at the top right, then “Allow restricted settings”. If it isn’t there, skip this.\n2. Tap Permissions, SMS, Allow.</string>
+    <string name="setup_alert_restricted_button">Open app info</string>
+    <string name="setup_alert_add">Add a person</string>
+    <string name="setup_alert_remove">Remove %1$s (%2$s)</string>
+    <string name="setup_alert_delay">Time before the text: %1$s</string>
+    <string name="setup_alert_delay_title">Send the text after</string>
+    <string name="setup_alert_test">Send everyone a test</string>
+    <string name="setup_alert_test_sent">Test sent to %1$s</string>
+    <string name="setup_alert_test_failed">The test to %1$s couldn’t be sent</string>
+    <plurals name="seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <plurals name="minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
     <string name="setup_backup">Automatic backup</string>
     <string name="setup_backup_off">Off. Recordings are only on this phone.</string>
     <string name="setup_backup_drive">Google Drive, %1$s, in the folder “Duress recordings”</string>
@@ -288,11 +321,11 @@
         <item quantity="other">%1$d clips waiting to upload.</item>
     </plurals>
     <string name="setup_backup_problem">Paused: %1$s</string>
-    <string name="setup_backup_note">Clips upload while recording continues, a couple of minutes behind at best. Full resolution video is large, so on mobile data uploads fall further behind and can use many gigabytes. Copies on the phone are kept.</string>
+    <string name="setup_backup_note">Recordings upload in 30 second pieces while recording continues, the rear camera first. Full resolution video is large, so on mobile data uploads fall further behind and can use many gigabytes. Copies on the phone are kept.</string>
     <string name="setup_use_drive">Use Google Drive</string>
     <string name="setup_use_webdav">Use Nextcloud or another WebDAV server</string>
     <string name="setup_turn_off">Turn off backup</string>
-    <string name="setup_turn_off_warning">Clips that haven’t uploaded yet will stay on this phone only.</string>
+    <string name="setup_turn_off_warning">Pieces that haven’t uploaded yet will stay on this phone only.</string>
     <string name="setup_wifi_only">Only upload on Wi-Fi</string>
     <string name="setup_retry">Upload now</string>
     <string name="setup_webdav_url">Address, starting with https://</string>

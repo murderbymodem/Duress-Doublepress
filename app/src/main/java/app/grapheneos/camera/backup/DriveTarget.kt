@@ -27,7 +27,10 @@ class DriveTarget(
     }
 
     interface FolderStore {
-        var folderId: String?
+        /** By its name within the app's folder, which itself is the empty name. */
+        fun getFolder(name: String): String?
+        fun setFolder(name: String, id: String)
+        fun forgetFolders()
     }
 
     private class SessionExpired : IOException()
@@ -55,7 +58,7 @@ class DriveTarget(
     /** Opens a resumable upload and returns its URL. */
     private fun begin(clip: ClipSource): String {
         repeat(2) {
-            val metadata = JSONObject().put("name", clip.name).put("parents", JSONArray().put(folderId()))
+            val metadata = JSONObject().put("name", clip.name).put("parents", JSONArray().put(folderId(clip.folder)))
             authorized(
                 Request.Builder().url("$base/upload/drive/v3/files?uploadType=resumable")
                     .header("X-Upload-Content-Type", "video/mp4")
@@ -64,7 +67,7 @@ class DriveTarget(
             ).use { response ->
                 if (response.code == 404) {
                     // The user deleted the folder
-                    folder.folderId = null
+                    folder.forgetFolders()
                 } else {
                     check(response)
                     return response.header("Location") ?: throw IOException("Drive sent no upload URL")
@@ -98,23 +101,28 @@ class DriveTarget(
         }
     }
 
-    private fun folderId(): String {
-        folder.folderId?.let { return it }
+    private fun folderId(name: String): String {
+        folder.getFolder(name)?.let { return it }
+        val parent = if (name.isEmpty()) null else folderId("")
+        val title = name.ifEmpty { FOLDER }
         // Reinstalling the app loses the id, not the folder
         val search = "$base/drive/v3/files".toHttpUrl().newBuilder()
-            .addQueryParameter("q", "name = '$FOLDER' and mimeType = '$FOLDER_TYPE' and trashed = false")
+            .addQueryParameter(
+                "q", "name = '$title' and mimeType = '$FOLDER_TYPE' and trashed = false" +
+                    (parent?.let { " and '$it' in parents" } ?: "")
+            )
             .addQueryParameter("fields", "files(id)")
             .build()
         val found = json(authorized(Request.Builder().url(search)))
             .getJSONArray("files").optJSONObject(0)?.getString("id")
+        val metadata = JSONObject().put("name", title).put("mimeType", FOLDER_TYPE)
+        if (parent != null) metadata.put("parents", JSONArray().put(parent))
         val id = found ?: json(
             authorized(
-                Request.Builder().url("$base/drive/v3/files?fields=id").post(
-                    JSONObject().put("name", FOLDER).put("mimeType", FOLDER_TYPE).toString().toRequestBody(JSON)
-                )
+                Request.Builder().url("$base/drive/v3/files?fields=id").post(metadata.toString().toRequestBody(JSON))
             )
         ).getString("id")
-        folder.folderId = id
+        folder.setFolder(name, id)
         return id
     }
 

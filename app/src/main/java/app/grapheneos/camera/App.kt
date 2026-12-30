@@ -14,6 +14,7 @@ import androidx.annotation.RequiresPermission
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.work.Configuration
+import app.grapheneos.camera.alert.DuressAlert
 import app.grapheneos.camera.backup.BackupQueue
 import app.grapheneos.camera.capturer.deleteStalePendingRecordings
 import app.grapheneos.camera.ui.activities.MainActivity
@@ -96,13 +97,12 @@ class App : Application(), Configuration.Provider {
         registerActivityLifecycleCallbacks(activityLifeCycleHelper)
         DynamicColors.applyToActivitiesIfAvailable(this)
 
-        // Before anything can start recording, or its clips would be taken for leftovers
+        // Before anything can start recording, or its files would be taken for leftovers
         BackupQueue.recover(this)
 
         thread {
-            if (BackupQueue.entries(this).any { it.ready }) {
-                BackupQueue.start(this)
-            }
+            if (BackupQueue.next(this) != null) BackupQueue.start(this)
+            DuressAlert.restore(this)
             deleteStalePendingRecordings(this)
         }
     }

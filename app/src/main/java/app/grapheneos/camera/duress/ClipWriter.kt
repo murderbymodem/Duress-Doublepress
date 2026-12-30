@@ -21,13 +21,17 @@ import androidx.media3.container.MdtaMetadataEntry
 import androidx.media3.container.Mp4LocationData
 import androidx.media3.container.Mp4OrientationData
 import androidx.media3.container.Mp4TimestampData
+import androidx.media3.muxer.AnnexBToAvccConverter
 import androidx.media3.muxer.BufferInfo
-import androidx.media3.muxer.Mp4Muxer
-import androidx.media3.muxer.SeekableMuxerOutput
+import androidx.media3.muxer.FragmentedMp4Muxer
 import app.grapheneos.camera.BuildConfig
 import app.grapheneos.camera.VIDEO_NAME_PREFIX
+import app.grapheneos.camera.backup.Piece
+import java.io.ByteArrayOutputStream
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Date
@@ -36,19 +40,21 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Writes one camera's recording as a run of short clips.
+ * Writes one camera's recording into a single file, however long it takes.
  *
  * Two properties matter more here than they do in an ordinary camera:
- *  - A clip is a playable file at all times. The muxer refreshes the index at the head of the file
- *    about once a second, and the file is never marked pending in MediaStore, so it survives the
- *    app being killed or the battery dying. The muxer reserves 400 kB for that index and stops
- *    refreshing it so often once it outgrows that, which takes well over [CLIP_US].
- *  - Finished clips are handed out while recording continues, so that they can be backed up.
+ *  - The file is playable at all times, because it grows by a complete fragment about once a second
+ *    (see [Mp4]). It's never marked pending in MediaStore either, so it survives the app being killed
+ *    or the battery dying.
+ *  - Every [PIECE_US] of it is handed out while recording continues, so that it can be backed up. A
+ *    piece is a place in the file, not a copy.
  */
 @OptIn(UnstableApi::class)
 class ClipWriter(
     private val context: Context,
     private val suffix: String,
+    /** What the cloud folder is called, the same for both cameras. */
+    private val session: String,
     private val expectAudio: Boolean,
     private val orientation: () -> Int,
     private val location: () -> Fix?,
@@ -56,10 +62,10 @@ class ClipWriter(
 ) {
     /** Called on the writer's own thread. */
     interface Callback {
-        fun onClipOpened(uri: Uri, name: String)
-        /** Another picture is in the file. */
+        fun onPieceOpened(piece: Piece)
+        /** More pictures are in the file. */
         fun onFrameWritten()
-        fun onClipFinished(uri: Uri, name: String)
+        fun onPieceFinished(piece: Piece)
         fun onStorageFull()
         fun onWriteFailed(e: Exception)
     }
@@ -67,10 +73,15 @@ class ClipWriter(
     private class Sample(val video: Boolean, val data: ByteBuffer, val ptsUs: Long, val key: Boolean)
 
     private class Clip(
-        val uri: Uri, val name: String, val pfd: ParcelFileDescriptor, val muxer: Mp4Muxer,
-        val videoTrack: Int, var audioTrack: Int?, val startUs: Long, val startMs: Long,
+        val uri: Uri, val name: String, val pfd: ParcelFileDescriptor, val file: FragmentWriter,
+        val tracks: List<MediaFormat>, val startUs: Long, val startMs: Long, var fix: Fix?,
     ) {
-        var fix: Fix? = null
+        lateinit var piece: Piece
+        var pieces = 0
+        var pieceStartUs = startUs
+        var pieceFix: Fix? = null
+        val hasAudio get() = tracks.size > 1
+        fun timeMs(us: Long) = startMs + (us - startUs) / 1000
     }
 
     private val thread = HandlerThread("clip$suffix").apply { start() }
@@ -81,19 +92,18 @@ class ClipWriter(
     private val waiting = ArrayDeque<Sample>()
     private var clip: Clip? = null
     private var lastSyncUs = 0L
+    /** How the phone was held when the file began, which can't change halfway. */
+    private var rotation = 0
     private var failed = false
 
     fun setVideoFormat(format: MediaFormat) = post { videoFormat = format }
-    fun setAudioFormat(format: MediaFormat) = post {
-        audioFormat = format
-        // The microphone may only become available once a clip is under way
-        clip?.let { if (it.audioTrack == null) it.audioTrack = it.muxer.addTrack(toTrackFormat(format)) }
-    }
+    /** If sound only becomes available once a file is under way, the next key frame starts another. */
+    fun setAudioFormat(format: MediaFormat) = post { audioFormat = format }
 
     fun writeVideo(data: ByteBuffer, ptsUs: Long, key: Boolean) = submit(Sample(true, copy(data), ptsUs, key))
     fun writeAudio(data: ByteBuffer, ptsUs: Long) = submit(Sample(false, copy(data), ptsUs, true))
 
-    /** Finishes the current clip and waits for it to reach storage. */
+    /** Finishes the file and waits for it to reach storage. */
     fun close() {
         val done = CountDownLatch(1)
         handler.post {
@@ -111,7 +121,7 @@ class ClipWriter(
         }
         thread.quitSafely()
         if (!done.await(10, TimeUnit.SECONDS)) {
-            Log.e(TAG, "timed out finishing the $suffix clip")
+            Log.e(TAG, "timed out finishing the $suffix file")
         }
     }
 
@@ -153,19 +163,22 @@ class ClipWriter(
     }
 
     private fun write(sample: Sample) {
-        if (sample.video && sample.key && clip.let { it == null || sample.ptsUs - it.startUs >= CLIP_US }) {
+        val current = clip
+        if (sample.video && sample.key && (current == null || !current.hasAudio && audioFormat != null)) {
             finishClip()
             openClip(sample.ptsUs)
         }
         val clip = clip ?: return
-        val track = (if (sample.video) clip.videoTrack else clip.audioTrack) ?: return
         val ptsUs = sample.ptsUs - clip.startUs
-        if (ptsUs < 0) {
+        if (ptsUs < 0 || !sample.video && !clip.hasAudio) {
             return
         }
-        val flags = if (sample.key) C.BUFFER_FLAG_KEY_FRAME else 0
-        clip.muxer.writeSampleData(track, sample.data, BufferInfo(ptsUs, sample.data.remaining(), flags))
-        if (sample.video) callback.onFrameWritten()
+        val data = if (sample.video) AnnexBToAvccConverter.DEFAULT.process(sample.data) else sample.data
+        val atKey = clip.file.write(if (sample.video) 0 else 1, data, ptsUs, sample.key)
+        if (atKey && sample.ptsUs - clip.pieceStartUs >= PIECE_US) {
+            finishPiece(clip)
+            openPiece(clip, sample.ptsUs)
+        }
 
         if (sample.ptsUs - lastSyncUs >= SYNC_US) {
             lastSyncUs = sample.ptsUs
@@ -183,31 +196,70 @@ class ClipWriter(
         val now = System.currentTimeMillis()
         val name = VIDEO_NAME_PREFIX +
             SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now)) + "_$suffix.mp4"
+        val tracks = listOfNotNull(videoFormat!!, audioFormat)
+        val fix = location()
+        rotation = orientation()
+        val header = header(tracks, now, fix)
         // The usual way, through the resolver, ties this process to Android's media storage for as long
         // as the file is open: if that crashes, Android kills the app, and with it the recording
         val storage = context.contentResolver.acquireUnstableContentProviderClient(MediaStore.AUTHORITY)
             ?: error("MediaStore isn't available")
         val (uri, pfd) = storage.use { createFile(it, name, now) }
-        // Batching writes a second of samples at a time, which keeps the index small enough to stay
-        // in its reserved space for the whole clip. The samples are already copies of our own.
-        val muxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(FileOutputStream(pfd.fileDescriptor)))
-            .setSampleBatchingEnabled(true)
-            .build()
-        muxer.addMetadataEntry(Mp4OrientationData(orientation()))
-        // Unless told, the muxer gives the time it last wrote the index: the end, not the start
-        val seconds = Mp4TimestampData.unixTimeToMp4TimeSeconds(now)
-        muxer.addMetadataEntry(Mp4TimestampData(seconds, seconds))
-        describe(
-            muxer, ClipMetadata.recording(
-                now, ZoneId.systemDefault(), camera = suffix.lowercase().replaceFirstChar { it.uppercase() } + " camera",
-                manufacturer = Build.MANUFACTURER, model = Build.MODEL, android = Build.VERSION.RELEASE,
-                app = "duress-doublepress ${BuildConfig.VERSION_NAME}"
+        val file = FragmentWriter(
+            FileInputStream(pfd.fileDescriptor).channel, FileOutputStream(pfd.fileDescriptor).channel,
+            header, callback::onFrameWritten
+        )
+        val clip = Clip(uri, name, pfd, file, tracks, startUs, now, fix)
+        openPiece(clip, startUs)
+        this.clip = clip
+    }
+
+    private fun openPiece(clip: Clip, startUs: Long) {
+        clip.pieceStartUs = startUs
+        clip.pieceFix = location()
+        val number = clip.pieces++ + 1
+        clip.piece = Piece(
+            clip.uri, clip.name, session, number, clip.file.position,
+            header = header(clip.tracks, clip.timeMs(startUs), clip.pieceFix)
+        )
+        callback.onPieceOpened(clip.piece)
+    }
+
+    private fun finishPiece(clip: Clip) {
+        // What's handed out has to still be there if the phone goes off
+        runCatching { Os.fdatasync(clip.pfd.fileDescriptor) }
+        location()?.let { clip.pieceFix = ClipMetadata.better(clip.pieceFix, it, clip.timeMs(clip.pieceStartUs)) }
+        callback.onPieceFinished(
+            clip.piece.copy(
+                end = clip.file.position,
+                header = header(clip.tracks, clip.timeMs(clip.pieceStartUs), clip.pieceFix)
             )
         )
-        val videoTrack = muxer.addTrack(toTrackFormat(videoFormat!!))
-        val audioTrack = audioFormat?.let { muxer.addTrack(toTrackFormat(it)) }
-        clip = Clip(uri, name, pfd, muxer, videoTrack, audioTrack, startUs, now).also(::locate)
-        callback.onClipOpened(uri, name)
+    }
+
+    /** The head of an MP4 with these tracks, and everything there is to say about how it was made. */
+    private fun header(tracks: List<MediaFormat>, startMs: Long, fix: Fix?): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        // Writes the header before the first sample, and is then abandoned
+        val muxer = FragmentedMp4Muxer.Builder(Channels.newChannel(bytes)).build()
+        muxer.addMetadataEntry(Mp4OrientationData(rotation))
+        val seconds = Mp4TimestampData.unixTimeToMp4TimeSeconds(startMs)
+        muxer.addMetadataEntry(Mp4TimestampData(seconds, seconds))
+        val zone = ZoneId.systemDefault()
+        val details = ClipMetadata.recording(
+            startMs, zone, camera = suffix.lowercase().replaceFirstChar { it.uppercase() } + " camera",
+            manufacturer = Build.MANUFACTURER, model = Build.MODEL, android = Build.VERSION.RELEASE,
+            app = "duress-doublepress ${BuildConfig.VERSION_NAME}"
+        ) + (fix?.let { ClipMetadata.location(it, zone) } ?: emptyMap())
+        details.forEach { (key, value) ->
+            muxer.addMetadataEntry(
+                MdtaMetadataEntry(key, value.toByteArray(), MdtaMetadataEntry.TYPE_INDICATOR_STRING)
+            )
+        }
+        fix?.let { muxer.addMetadataEntry(Mp4LocationData(it.latitude.toFloat(), it.longitude.toFloat())) }
+        val ids = tracks.map { muxer.addTrack(MediaFormatUtil.createFormatFromMediaFormat(it)) }
+        muxer.writeSampleData(ids[0], ByteBuffer.allocateDirect(8), BufferInfo(0, 8, C.BUFFER_FLAG_KEY_FRAME))
+        return Mp4.moovIn(bytes.toByteArray())
     }
 
     private fun createFile(storage: ContentProviderClient, name: String, now: Long): Pair<Uri, ParcelFileDescriptor> {
@@ -223,34 +275,24 @@ class ClipWriter(
         return uri to (storage.openFile(uri, "rw") ?: error("unable to open $uri"))
     }
 
-    /** Gives the clip a position as soon as there is one, so that it's there if the app is killed. */
+    /** Gives the file a position as soon as there is one, so that it's there if the app is killed. */
     private fun locate(clip: Clip) {
         val best = ClipMetadata.better(clip.fix, location() ?: return, clip.startMs)
         if (best != clip.fix) {
             clip.fix = best
-            clip.muxer.addMetadataEntry(Mp4LocationData(best.latitude.toFloat(), best.longitude.toFloat()))
+            clip.file.replaceHeader(header(clip.tracks, clip.startMs, best))
         }
     }
-
-    private fun describe(muxer: Mp4Muxer, values: Map<String, String>) = values.forEach { (key, value) ->
-        muxer.addMetadataEntry(
-            MdtaMetadataEntry(key, value.toByteArray(), MdtaMetadataEntry.TYPE_INDICATOR_STRING)
-        )
-    }
-
-    private fun toTrackFormat(format: MediaFormat) = MediaFormatUtil.createFormatFromMediaFormat(format)
 
     private fun finishClip() {
         val clip = clip ?: return
         this.clip = null
         try {
             locate(clip)
-            // The details can't be replaced once written, so they wait until the position is final
-            clip.fix?.let { describe(clip.muxer, ClipMetadata.location(it, ZoneId.systemDefault())) }
-            clip.muxer.close()
+            clip.file.finish()
         } finally {
+            finishPiece(clip)
             clip.pfd.close()
-            callback.onClipFinished(clip.uri, clip.name)
         }
     }
 
@@ -263,7 +305,7 @@ class ClipWriter(
             // What has been written so far is still worth keeping
             finishClip()
         } catch (e2: Exception) {
-            Log.e(TAG, "unable to finish the $suffix clip", e2)
+            Log.e(TAG, "unable to finish the $suffix file", e2)
         }
         callback.onWriteFailed(e)
     }
@@ -271,7 +313,7 @@ class ClipWriter(
     companion object {
         private const val TAG = "ClipWriter"
         const val FOLDER = "Duress"
-        const val CLIP_US = 2 * 60 * 1_000_000L
+        const val PIECE_US = 30 * 1_000_000L
         private const val SYNC_US = 2_000_000L
         private const val MIN_FREE_BYTES = 300_000_000L
     }

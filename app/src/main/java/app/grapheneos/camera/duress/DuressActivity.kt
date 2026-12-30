@@ -39,6 +39,7 @@ import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import app.grapheneos.camera.R
+import app.grapheneos.camera.alert.DuressAlert
 import app.grapheneos.camera.databinding.ActivityDuressBinding
 import app.grapheneos.camera.ui.activities.InAppGallery
 import app.grapheneos.camera.ui.seekbar.ZoomBar
@@ -107,6 +108,7 @@ class DuressActivity : AppCompatActivity() {
                 Intent(this, InAppGallery::class.java).putExtra(InAppGallery.INTENT_KEY_VIDEO_ONLY_MODE, true)
             )
         }
+        binding.cancelAlert.setOnClickListener { ifOwner(R.string.duress_cancel_alert) { DuressAlert.disarm(this) } }
         binding.setup.setOnClickListener { unlockThen(Intent(this, SetupActivity::class.java)) }
         if (record && !canRecord()) begin()
     }
@@ -318,7 +320,24 @@ class DuressActivity : AppCompatActivity() {
         FeedState.FAILED -> getString(R.string.duress_feed_failed, getString(name))
     }
 
+    private fun showAlert() {
+        val alert = DuressAlert.status
+        binding.alert.isVisible = alert != null
+        // Someone who only sees the recording end mustn't be able to call off the alert
+        binding.cancelAlert.isVisible = alert != null && alert.sent < alert.people
+        if (alert == null) return
+        val seconds = (alert.deadline - System.currentTimeMillis() + 999) / 1000
+        binding.alert.text = when {
+            seconds > 0 -> resources.getQuantityString(
+                R.plurals.duress_alert_in, alert.people, alert.people, DateUtils.formatElapsedTime(seconds)
+            )
+            alert.sent == alert.people -> resources.getQuantityString(R.plurals.duress_alert_sent, alert.sent, alert.sent)
+            else -> getString(R.string.duress_alert_sending, alert.sent, alert.people)
+        }
+    }
+
     private fun showTimer() {
+        showAlert()
         val recording = listOf(status.rear, status.front).any { it.state == FeedState.RECORDING }
         // The dot must never claim a recording that isn't happening
         binding.dot.visibility = if (recording) View.VISIBLE else View.INVISIBLE
@@ -423,7 +442,7 @@ class DuressActivity : AppCompatActivity() {
     @SuppressLint("ClickableViewAccessibility") // accessibility services use the click listener
     private fun setUpStop() {
         var hold: ValueAnimator? = null
-        binding.stop.setOnClickListener { stopIfOwner() }
+        binding.stop.setOnClickListener { ifOwner(R.string.duress_stop_title) { DuressRecorder.stop() } }
         binding.stop.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -457,27 +476,27 @@ class DuressActivity : AppCompatActivity() {
 
     private val stopAfterHold = Runnable {
         binding.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        stopIfOwner()
+        ifOwner(R.string.duress_stop_title) { DuressRecorder.stop() }
     }
 
     /**
      * Whoever takes the phone mustn't be able to end the recording. That it's unlocked doesn't make
      * them its owner: opening the app from an unlocked phone leaves it so. Recording goes on meanwhile.
      */
-    private fun stopIfOwner() {
+    private fun ifOwner(title: Int, action: () -> Unit) {
         val keyguard = getSystemService(KeyguardManager::class.java)
         when {
-            !keyguard.isDeviceSecure -> DuressRecorder.stop()
+            !keyguard.isDeviceSecure -> action()
             // Asks for the same things as below
-            keyguard.isDeviceLocked -> whenUnlocked { DuressRecorder.stop() }
+            keyguard.isDeviceLocked -> whenUnlocked(action)
             else -> whenUnlocked {
                 BiometricPrompt.Builder(this)
-                    .setTitle(getString(R.string.duress_stop_title))
+                    .setTitle(getString(title))
                     .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
                     .build()
                     .authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
-                            DuressRecorder.stop()
+                            action()
                     })
             }
         }

@@ -1,11 +1,13 @@
 package app.grapheneos.camera.duress
 
+import android.Manifest
 import android.accounts.AccountManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
@@ -21,6 +23,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import app.grapheneos.camera.R
+import app.grapheneos.camera.alert.AlertPlan
+import app.grapheneos.camera.alert.AlertSettings
+import app.grapheneos.camera.alert.Contact
+import app.grapheneos.camera.alert.DuressAlert
 import app.grapheneos.camera.backup.BackupQueue
 import app.grapheneos.camera.backup.BackupSettings
 import app.grapheneos.camera.backup.Provider
@@ -30,6 +36,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlin.concurrent.thread
 
@@ -37,6 +44,7 @@ import kotlin.concurrent.thread
 class SetupActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySetupBinding
     private val settings by lazy { BackupSettings(this) }
+    private val alerts by lazy { AlertSettings(this) }
     private var account: String? = null
 
     private val refresh = object : Runnable {
@@ -59,6 +67,7 @@ class SetupActivity : AppCompatActivity() {
             view.updatePadding(top = bars.top, bottom = bars.bottom)
             insets
         }
+        setUpAlert()
         binding.useDrive.setOnClickListener {
             @Suppress("DEPRECATION")
             chooseAccount.launch(
@@ -103,9 +112,10 @@ class SetupActivity : AppCompatActivity() {
     private fun show() {
         showPowerButton()
         showLocation()
+        showAlert()
         val provider = settings.provider
         val on = provider != Provider.NONE
-        val waiting = BackupQueue.entries(this).size
+        val waiting = BackupQueue.size(this)
         binding.backupStatus.text = listOfNotNull(
             when (provider) {
                 Provider.NONE -> getString(R.string.setup_backup_off)
@@ -191,6 +201,97 @@ class SetupActivity : AppCompatActivity() {
         binding.locationButton.setOnClickListener {
             if (precise) startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
             else askForLocation.launch(LocationTracker.PERMISSIONS)
+        }
+    }
+
+    // endregion
+    // region Alert
+
+    private fun setUpAlert() {
+        binding.alertAllow.setOnClickListener { askForTexts.launch(Manifest.permission.SEND_SMS) }
+        binding.alertAdd.setOnClickListener {
+            // Android's own list, so that the app doesn't need access to all contacts
+            pickContact.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI))
+        }
+        binding.alertDelay.setOnClickListener {
+            val delays = AlertPlan.DELAYS
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.setup_alert_delay_title)
+                .setSingleChoiceItems(
+                    delays.map(::duration).toTypedArray(), delays.indexOf(alerts.delaySeconds)
+                ) { dialog, which ->
+                    alerts.delaySeconds = delays[which]
+                    dialog.dismiss()
+                    show()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        binding.alertTest.setOnClickListener { DuressAlert.sendTest(this) }
+    }
+
+    private fun duration(seconds: Int) =
+        if (seconds < 60) resources.getQuantityString(R.plurals.seconds, seconds, seconds)
+        else resources.getQuantityString(R.plurals.minutes, seconds / 60, seconds / 60)
+
+    private val askForTexts = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        show()
+        if (!allowed && !shouldShowRequestPermissionRationale(Manifest.permission.SEND_SMS)) {
+            MaterialAlertDialogBuilder(this)
+                .setMessage(R.string.setup_alert_restricted)
+                .setPositiveButton(R.string.setup_alert_restricted_button) { _, _ ->
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)
+                        )
+                    )
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private val pickContact = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val uri = it.data?.data ?: return@registerForActivityResult
+        contentResolver.query(uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null)?.use { row ->
+            if (!row.moveToFirst()) return@use
+            val number = row.getString(1) ?: return@use
+            val contact = Contact(row.getString(0) ?: number, number)
+            alerts.contacts = alerts.contacts.filter { old -> old.number != number } + contact
+        }
+        show()
+        if (!DuressAlert.isAllowed(this)) askForTexts.launch(Manifest.permission.SEND_SMS)
+    }
+
+    private var shownContacts = emptyList<Contact>()
+
+    private fun showAlert() {
+        val contacts = alerts.contacts
+        val on = contacts.isNotEmpty()
+        val allowed = DuressAlert.isAllowed(this)
+        binding.alertStatus.text = when {
+            !on -> getString(R.string.setup_alert_off)
+            !allowed -> getString(R.string.setup_alert_blocked)
+            else -> listOfNotNull(
+                getString(R.string.setup_alert_on, duration(alerts.delaySeconds)),
+                if (settings.provider == Provider.DRIVE) getString(R.string.setup_alert_drive) else null
+            ).joinToString("\n")
+        }
+        binding.alertAllow.isVisible = on && !allowed
+        binding.alertDelay.isVisible = on
+        binding.alertDelay.text = getString(R.string.setup_alert_delay, duration(alerts.delaySeconds))
+        binding.alertTest.isVisible = on && allowed
+        if (contacts == shownContacts) return
+        shownContacts = contacts
+        binding.alertContacts.removeAllViews()
+        for (contact in contacts) {
+            val button = MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle)
+            button.text = getString(R.string.setup_alert_remove, contact.name, contact.number)
+            button.setOnClickListener {
+                alerts.contacts = alerts.contacts - contact
+                show()
+            }
+            binding.alertContacts.addView(button)
         }
     }
 

@@ -31,7 +31,12 @@ class CloudTargetTest {
         override var url: String? = null
     }
     private val folder = object : DriveTarget.FolderStore {
-        override var folderId: String? = null
+        val ids = HashMap<String, String>()
+        override fun getFolder(name: String) = ids[name]
+        override fun setFolder(name: String, id: String) {
+            ids[name] = id
+        }
+        override fun forgetFolders() = ids.clear()
     }
     private var token = "good"
     private val tokens = object : DriveTarget.Tokens {
@@ -46,6 +51,7 @@ class CloudTargetTest {
         val stored = ByteArrayOutputStream()
         var sessions = 0
         var foldersCreated = 0
+        val folderBodies = ArrayList<String>()
         var expireSession = false
         var quotaExceeded = false
         var knownFolder = "folder1"
@@ -59,7 +65,9 @@ class CloudTargetTest {
                 path.startsWith("/drive/v3/files?q=") -> MockResponse().setBody("""{"files":[]}""")
                 path.startsWith("/drive/v3/files") -> {
                     foldersCreated++
-                    MockResponse().setBody("""{"id":"$knownFolder"}""")
+                    val body = request.body.readUtf8()
+                    folderBodies.add(body)
+                    MockResponse().setBody("""{"id":"${if ("parents" in body) "session1" else "folder1"}"}""")
                 }
                 path.startsWith("/upload/") -> when {
                     quotaExceeded -> MockResponse().setResponseCode(403)
@@ -77,7 +85,10 @@ class CloudTargetTest {
                 }
                 else -> {
                     val range = request.getHeader("Content-Range")!!
-                    if (!range.startsWith("bytes */")) {
+                    val (first, last) = Regex("bytes (\\d+)-(\\d+)/").find(range)?.destructured
+                        ?.let { (a, b) -> a.toLong() to b.toLong() } ?: (0L to -1L)
+                    // A chunk that was broken off may only get here once the client has moved on
+                    if (last >= 0 && request.bodySize == last - first + 1) {
                         assertEquals(stored.size().toString(), range.removePrefix("bytes ").substringBefore('-'))
                         stored.write(request.body.readByteArray())
                     }
@@ -109,7 +120,7 @@ class CloudTargetTest {
     fun driveReceivesTheWholeClip() {
         driveTarget().upload(clip, session) { false }
         assertArrayEquals(bytes, drive.stored.toByteArray())
-        assertEquals("folder1", folder.folderId)
+        assertEquals("folder1", folder.ids[""])
     }
 
     @Test
@@ -152,10 +163,47 @@ class CloudTargetTest {
 
     @Test
     fun driveFolderIsRecreatedIfDeleted() {
-        folder.folderId = "deleted"
+        folder.ids[""] = "deleted"
         driveTarget().upload(clip, session) { false }
         assertEquals(1, drive.foldersCreated)
-        assertEquals("folder1", folder.folderId)
+        assertEquals("folder1", folder.ids[""])
+    }
+
+    @Test
+    fun driveKeepsEachRecordingInItsOwnFolder() {
+        drive.knownFolder = "session1"
+        val piece = object : ClipSource by clip {
+            override val folder = "2026-12-30_10-00-00"
+        }
+        driveTarget().upload(piece, session) { false }
+        session.url = null
+        driveTarget().upload(piece, session) { false }
+        assertArrayEquals(bytes, drive.stored.toByteArray())
+        assertEquals("both only once", 2, drive.foldersCreated)
+        assertTrue(drive.folderBodies[1], "2026-12-30_10-00-00" in drive.folderBodies[1] && "folder1" in drive.folderBodies[1])
+
+        // Deleted along with everything in it
+        folder.ids["2026-12-30_10-00-00"] = "deleted"
+        session.url = null
+        driveTarget().upload(piece, session) { false }
+        assertEquals("session1", folder.ids["2026-12-30_10-00-00"])
+    }
+
+    @Test
+    fun webDavKeepsEachRecordingInItsOwnFolder() {
+        val requests = ArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.add("${request.method} ${request.path}")
+                return MockResponse().setResponseCode(201)
+            }
+        }
+        val piece = object : ClipSource by clip {
+            override val folder = "now"
+        }
+        WebDavTarget(server.url("/dav").toString(), "u", "p").upload(piece, session) { false }
+        val base = "/dav/DuressRecordings"
+        assertEquals(listOf("MKCOL $base", "MKCOL $base/now", "PUT $base/now/${clip.name}"), requests)
     }
 
     @Test

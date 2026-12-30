@@ -13,7 +13,6 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.MediaCodec
-import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -24,7 +23,12 @@ import android.util.Range
 import android.util.Size
 import android.view.OrientationEventListener
 import android.view.Surface
+import app.grapheneos.camera.alert.DuressAlert
 import app.grapheneos.camera.backup.BackupQueue
+import app.grapheneos.camera.backup.Piece
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -49,9 +53,8 @@ data class RecorderStatus(
     val location: LocationState = LocationState.UNAVAILABLE,
     /** Of the rear camera, null until it's running. */
     val zoom: Zoom? = null,
-    /** Still writing the last clips after a stop. */
+    /** Still completing the files after a stop. */
     val finishing: Boolean = false,
-    val clips: Int = 0,
     val stopReason: StopReason? = null,
 ) {
     fun feed(side: Side) = if (side == Side.REAR) rear else front
@@ -112,6 +115,8 @@ object DuressRecorder {
     private val zoomPending = AtomicBoolean()
     private var wakeLock: PowerManager.WakeLock? = null
     private var level = 0
+    /** Names the cloud folder of this recording. */
+    private var sessionName = ""
     private var video = VideoFormat.H264
     /** In a row, without both cameras recording in between. */
     private var writeFailures = 0
@@ -170,6 +175,7 @@ object DuressRecorder {
             context = app
             if (working.active) return@post
             level = 0
+            sessionName = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
             video = preferredVideoFormat
             writeFailures = 0
             wantedZoom = 1f
@@ -193,6 +199,7 @@ object DuressRecorder {
             handler.postDelayed(watchdog, 1000)
             // Last, as the cameras are already opening by now
             startLocation()
+            DuressAlert.arm(context)
         }
     }
 
@@ -200,6 +207,8 @@ object DuressRecorder {
         handler.post {
             if (!working.active) return@post
             Log.i(TAG, "stopping: $reason")
+            // Anything else than the owner ending the recording is no sign that they're safe
+            if (reason == StopReason.USER) DuressAlert.disarm(context)
             update { it.copy(active = false, finishing = true, stopReason = reason) }
             handler.removeCallbacks(watchdog)
             handler.removeCallbacks(retry)
@@ -474,16 +483,14 @@ object DuressRecorder {
 
     private fun configure(feed: Feed, size: VideoSize, withPreview: Boolean, attempt: Int) {
         val writer = ClipWriter(
-            context, feed.side.name, expectAudio = working.audio,
+            context, feed.side.name, sessionName, expectAudio = working.audio,
             orientation = {
                 if (feed.side == Side.REAR) (feed.sensorOrientation + deviceRotation) % 360
                 else (feed.sensorOrientation - deviceRotation + 360) % 360
             },
             location = { this.location?.latest },
             callback = object : ClipWriter.Callback {
-                override fun onClipOpened(uri: Uri, name: String) {
-                    BackupQueue.onClipOpened(context, uri, name)
-                }
+                override fun onPieceOpened(piece: Piece) = BackupQueue.onPieceOpened(context, piece)
 
                 // Not when it's encoded: if storage hangs, this mustn't pass for a recording
                 override fun onFrameWritten() {
@@ -492,10 +499,7 @@ object DuressRecorder {
                     if (first) handler.post { if (attempt == generation) onRecording(feed, size) }
                 }
 
-                override fun onClipFinished(uri: Uri, name: String) {
-                    BackupQueue.onClipFinished(context, name)
-                    handler.post { update { it.copy(clips = it.clips + 1) } }
-                }
+                override fun onPieceFinished(piece: Piece) = BackupQueue.onPieceFinished(context, piece)
 
                 override fun onStorageFull() = stop(StopReason.STORAGE_FULL)
 
@@ -651,6 +655,7 @@ object DuressRecorder {
         override fun run() {
             if (!working.active) return
             handler.postDelayed(this, 1000)
+            DuressAlert.tick(context, location?.latest)
             val now = SystemClock.elapsedRealtime()
             val lastResort = level == CapturePlans.LEVEL_LIMITS.lastIndex
             val stalled = feeds.filter {
