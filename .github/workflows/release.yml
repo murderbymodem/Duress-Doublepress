@@ -1,0 +1,72 @@
+name: Attach APK to release
+
+# Builds the released tag, signs it and attaches the APK. Runs when a release is published, or by
+# hand for a release that exists already. GitHub never shows a secret again, so keep your own copy of
+# the signing key.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of an existing release, such as v1.4
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      # The certificate that installed copies expect. Android refuses updates signed by another.
+      CERTIFICATE: f693964381f9808a074495fcdce409bf0dc97979fc8087bcd01ebe71b1a8ac33
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: 25
+      - name: Build and sign
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          SIGNING_PROPERTIES: ${{ secrets.SIGNING_PROPERTIES }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE" ] || [ -z "$SIGNING_PROPERTIES" ]; then
+            echo "::error::Add the secrets SIGNING_KEYSTORE and SIGNING_PROPERTIES first"
+            exit 1
+          fi
+          trap 'rm -f release.jks keystore.properties' EXIT
+          umask 077
+          printf '%s' "$SIGNING_KEYSTORE" | base64 --decode > release.jks
+          printf '%s\n' "$SIGNING_PROPERTIES" > keystore.properties
+          unset SIGNING_KEYSTORE SIGNING_PROPERTIES
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+      - name: Check the APK
+        run: |
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="duress-doublepress-${TAG#v}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          "$tools/apksigner" verify --print-certs "$apk" | tee certificate.txt
+          if ! grep -q "certificate SHA-256 digest: $CERTIFICATE" certificate.txt; then
+            echo "::error::The APK isn't signed with the usual key"
+            exit 1
+          fi
+          "$tools/aapt2" dump badging "$apk" > badging.txt
+          if ! grep -qF "versionName='${TAG#v}'" badging.txt; then
+            echo "::error::The tag is $TAG, but versionName in app/build.gradle.kts differs"
+            exit 1
+          fi
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Attach it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # Fails rather than replace an APK that's already there
+        run: gh release upload "$TAG" "duress-doublepress-${TAG#v}.apk"

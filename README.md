@@ -21,6 +21,13 @@ Recordings are H.264 MP4 files in `Movies/Duress`, split every 2 minutes, one fi
 `./gradlew assembleDebug`, with JDK 17 and the Android SDK. The recorder is in
 `app/src/main/java/app/grapheneos/camera/duress`, the backup in `.../backup`.
 
+## Releasing
+
+Raise `versionCode` and `versionName` in `app/build.gradle.kts`, then publish a GitHub release whose
+tag is that version, such as `v1.5`. A workflow builds the APK, signs it and attaches it. It needs two
+repository secrets: `SIGNING_KEYSTORE`, the keystore in base64, and `SIGNING_PROPERTIES`, the contents
+of `keystore.properties` with `storeFile=release.jks`.
+
 ## Credits
 
 A fork of [GrapheneOS Camera](https://github.com/GrapheneOS/Camera), used under the MIT license, but
