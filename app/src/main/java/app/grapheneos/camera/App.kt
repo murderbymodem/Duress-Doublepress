@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.annotation.RequiresPermission
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.work.Configuration
 import app.grapheneos.camera.backup.BackupQueue
 import app.grapheneos.camera.capturer.deleteStalePendingRecordings
@@ -89,6 +90,9 @@ class App : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // The themes are dark already. This is for what looks at the phone's setting instead, such
+        // as the strip behind the navigation buttons.
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         registerActivityLifecycleCallbacks(activityLifeCycleHelper)
         DynamicColors.applyToActivitiesIfAvailable(this)
 

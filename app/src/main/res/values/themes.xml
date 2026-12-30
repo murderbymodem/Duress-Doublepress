@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!--
+      Every theme is dark, whatever the phone is set to: a bright screen would draw attention to
+      the person holding it. App also turns night mode on, for what doesn't go by the theme.
+    -->
+
     <!-- Base application theme. -->
     <style name="Theme.Camera" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
@@ -8,7 +13,7 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
     </style>
 
-    <style name="Theme.App" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.App" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
 
         <item name="android:navigationBarColor">@android:color/transparent</item>
@@ -25,7 +30,7 @@
         <item name="cornerSize">50%</item>
     </style>
 
-    <style name="Theme.Viewer" parent="Theme.Material3.DayNight">
+    <style name="Theme.Viewer" parent="Theme.Material3.Dark">
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowActionBarOverlay">true</item>
         <item name="android:windowActionBar">true</item>
