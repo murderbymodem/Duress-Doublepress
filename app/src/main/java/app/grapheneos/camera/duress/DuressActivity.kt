@@ -10,18 +10,29 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.hardware.biometrics.BiometricManager.Authenticators
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.text.format.DateUtils
+import android.util.Log
+import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
@@ -29,14 +40,24 @@ import androidx.lifecycle.Lifecycle
 import app.grapheneos.camera.R
 import app.grapheneos.camera.databinding.ActivityDuressBinding
 import app.grapheneos.camera.ui.activities.InAppGallery
+import app.grapheneos.camera.ui.seekbar.ZoomBar
+import app.grapheneos.camera.util.CameraControl
 
-/** Records from the moment it's opened. Only holding the stop button ends it. */
+/**
+ * Records from the moment it's opened. Only the phone's owner can end it, by holding the stop button.
+ *
+ * Opened by the power button, the screen stays black but for a red bar until the button is pressed again.
+ */
 class DuressActivity : AppCompatActivity() {
     private lateinit var binding: ActivityDuressBinding
+    private var shownZoom: Zoom? = null
     private var status = RecorderStatus()
     private var previews = emptyMap<Side, Preview>()
     private var shownPreviews = emptyMap<Side, Preview>()
     private var visible = false
+
+    /** The screen is black. Always changed through [setStealth]. */
+    private var stealth = false
 
     /** Something of ours is on top, so being hidden doesn't mean the user has left. */
     private var showingOther = false
@@ -71,9 +92,13 @@ class DuressActivity : AppCompatActivity() {
             )
             val margin = (16 * resources.displayMetrics.density).toInt()
             binding.controls.updatePadding(top = bars.top + margin, bottom = bars.bottom + margin)
+            binding.cover.updatePadding(top = insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top)
             insets
         }
         setUpStop()
+        setUpZoom()
+        onBackPressedDispatcher.addCallback(this, stealthBack)
+        setStealth(savedInstanceState?.getBoolean(KEY_STEALTH) ?: startsStealthy(intent))
         binding.again.setOnClickListener { begin() }
         binding.view.setOnClickListener {
             unlockThen(
@@ -87,6 +112,7 @@ class DuressActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        setStealth(startsStealthy(intent))
         if (shouldRecord(intent)) begin()
     }
 
@@ -105,7 +131,7 @@ class DuressActivity : AppCompatActivity() {
             permissions.launch(
                 arrayOf(
                     Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
-                    Manifest.permission.POST_NOTIFICATIONS
+                    Manifest.permission.POST_NOTIFICATIONS, *LocationTracker.PERMISSIONS
                 )
             )
         }
@@ -148,6 +174,7 @@ class DuressActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_STOPPED, !DuressRecorder.status.active)
+        outState.putBoolean(KEY_STEALTH, stealth)
     }
 
     private fun whenUnlocked(action: () -> Unit) {
@@ -166,6 +193,63 @@ class DuressActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
+    // region Stealth
+
+    /** The power button opens the app as a camera. Its icon doesn't: whoever taps that is looking at it. */
+    private fun startsStealthy(intent: Intent) = canRecord() && shouldRecord(intent) && when (intent.action) {
+        MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
+        MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE,
+        MediaStore.INTENT_ACTION_VIDEO_CAMERA -> true
+        else -> false
+    }
+
+    private fun setStealth(value: Boolean) {
+        stealth = value
+        stealthBack.isEnabled = value
+        binding.cover.isVisible = value
+        // The navigation bar isn't hidden, as Android explains that with a bright message.
+        // Dark on black, it can't be seen either.
+        window.isNavigationBarContrastEnforced = !value
+        WindowCompat.getInsetsController(window, binding.root).apply {
+            isAppearanceLightNavigationBars = value
+            if (value) hide(WindowInsetsCompat.Type.statusBars()) else show(WindowInsetsCompat.Type.statusBars())
+        }
+        showPreviews(if (visible && !value) previews else emptyMap())
+    }
+
+    /** Apps aren't told of the power button, but nothing else turns off a screen that's kept on. */
+    override fun onPause() {
+        super.onPause()
+        if (!stealth || getSystemService(PowerManager::class.java).isInteractive) return
+        Log.i("DuressActivity", "power button pressed, showing the picture")
+        setStealth(false)
+        turnScreenOn()
+    }
+
+    /** If Android doesn't allow it, the next press of the button does it. */
+    @Suppress("DEPRECATION") // the replacement needs an activity launch, which Android blocks by now
+    private fun turnScreenOn() {
+        try {
+            getSystemService(PowerManager::class.java).newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "duress:show"
+            ).acquire(1000)
+        } catch (e: Exception) {
+            Log.w("DuressActivity", "unable to turn the screen on", e)
+        }
+    }
+
+    private val stealthBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {}
+    }
+
+    /** Went to another app, so coming back is on purpose. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (stealth) setStealth(false)
+    }
+
+    // endregion
+
     // region Display
 
     private fun show(status: RecorderStatus, previews: Map<Side, Preview>) {
@@ -177,7 +261,7 @@ class DuressActivity : AppCompatActivity() {
             // Felt without looking at the screen
             binding.root.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         }
-        showPreviews(if (visible) previews else emptyMap())
+        showPreviews(if (visible && !stealth) previews else emptyMap())
 
         val busy = status.active || status.finishing
         binding.controls.isVisible = busy
@@ -191,6 +275,13 @@ class DuressActivity : AppCompatActivity() {
                 if (status.audio) R.string.duress_mic else R.string.duress_feed_failed,
                 getString(R.string.duress_mic)
             ),
+            getString(
+                when (status.location) {
+                    LocationState.FOUND -> R.string.duress_gps
+                    LocationState.SEARCHING -> R.string.duress_gps_searching
+                    LocationState.UNAVAILABLE -> R.string.duress_gps_none
+                }
+            ),
         ).joinToString("  ·  ")
         binding.message.setText(
             when {
@@ -203,6 +294,11 @@ class DuressActivity : AppCompatActivity() {
             if (canRecord()) R.string.duress_record_again else R.string.duress_permission_button
         )
         showTimer()
+        if (status.zoom != shownZoom) {
+            // Not for the 1x that every recording starts at
+            binding.zoomBar.updateThumb(shownZoom != null && status.zoom != null)
+            shownZoom = status.zoom
+        }
     }
 
     private fun describe(name: Int, feed: FeedStatus): String? = when (feed.state) {
@@ -216,6 +312,7 @@ class DuressActivity : AppCompatActivity() {
         val recording = listOf(status.rear, status.front).any { it.state == FeedState.RECORDING }
         // The dot must never claim a recording that isn't happening
         binding.dot.visibility = if (recording) View.VISIBLE else View.INVISIBLE
+        binding.stealthBar.visibility = if (recording) View.VISIBLE else View.INVISIBLE
         binding.timer.text = if (recording) {
             DateUtils.formatElapsedTime((SystemClock.elapsedRealtime() - status.since) / 1000)
         } else {
@@ -260,10 +357,61 @@ class DuressActivity : AppCompatActivity() {
         }
     }
 
+    /** The same slider, pinch and zoom keys as the normal camera has. */
+    @SuppressLint("ClickableViewAccessibility") // the slider is what accessibility services use
+    private fun setUpZoom() {
+        binding.zoomBar.setTarget(object : ZoomBar.Target {
+            override val zoomState get() = status.zoom
+            override val panel get() = binding.zoomBarPanel
+            override fun setLinearZoom(linearZoom: Float) {
+                status.zoom?.let { DuressRecorder.setZoom(it.atLinear(linearZoom).zoomRatio) }
+            }
+        })
+        binding.zoomBar.updateThumb(false)
+
+        val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private var ratio = 1f
+
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                ratio = status.zoom?.zoomRatio ?: return false
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                // Kept here, as the recorder's answer lags behind the fingers
+                ratio = status.zoom?.at(ratio * detector.scaleFactor)?.zoomRatio ?: return false
+                DuressRecorder.setZoom(ratio)
+                return true
+            }
+        })
+        val tap = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                if (status.zoom != null) binding.zoomBar.showPanel()
+                return true
+            }
+        })
+        binding.controls.setOnTouchListener { _, event ->
+            pinch.onTouchEvent(event)
+            tap.onTouchEvent(event)
+            true
+        }
+    }
+
+    private val cameraControl = CameraControl({ status.zoom }, DuressRecorder::setZoom)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_ZOOM_IN -> cameraControl.zoomIn()
+            KeyEvent.KEYCODE_ZOOM_OUT -> cameraControl.zoomOut()
+            else -> return super.onKeyUp(keyCode, event)
+        }
+        return true
+    }
+
     @SuppressLint("ClickableViewAccessibility") // accessibility services use the click listener
     private fun setUpStop() {
         var hold: ValueAnimator? = null
-        binding.stop.setOnClickListener { DuressRecorder.stop() }
+        binding.stop.setOnClickListener { stopIfOwner() }
         binding.stop.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -297,7 +445,30 @@ class DuressActivity : AppCompatActivity() {
 
     private val stopAfterHold = Runnable {
         binding.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        DuressRecorder.stop()
+        stopIfOwner()
+    }
+
+    /**
+     * Whoever takes the phone mustn't be able to end the recording. That it's unlocked doesn't make
+     * them its owner: opening the app from an unlocked phone leaves it so. Recording goes on meanwhile.
+     */
+    private fun stopIfOwner() {
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        when {
+            !keyguard.isDeviceSecure -> DuressRecorder.stop()
+            // Asks for the same things as below
+            keyguard.isDeviceLocked -> whenUnlocked { DuressRecorder.stop() }
+            else -> whenUnlocked {
+                BiometricPrompt.Builder(this)
+                    .setTitle(getString(R.string.duress_stop_title))
+                    .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
+                    .build()
+                    .authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
+                            DuressRecorder.stop()
+                    })
+            }
+        }
     }
 
     // endregion
@@ -306,6 +477,7 @@ class DuressActivity : AppCompatActivity() {
         /** Show what's going on without starting a recording. */
         const val EXTRA_VIEW_ONLY = "view_only"
         private const val KEY_STOPPED = "stopped"
+        private const val KEY_STEALTH = "stealth"
         private const val HOLD_MS = 1000L
     }
 }

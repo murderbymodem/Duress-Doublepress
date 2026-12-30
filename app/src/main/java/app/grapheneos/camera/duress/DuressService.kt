@@ -47,7 +47,14 @@ class DuressService : Service() {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
         try {
-            startForeground(NOTIFICATION, notification, types)
+            try {
+                // So that clips still get a position once the screen is off
+                val location = if (LocationTracker.isAllowed(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+                startForeground(NOTIFICATION, notification, types or location)
+            } catch (e: Exception) {
+                Log.w("DuressService", "trying without location", e)
+                startForeground(NOTIFICATION, notification, types)
+            }
         } catch (e: Exception) {
             // The recording itself carries on for as long as the app is on screen
             Log.e("DuressService", "unable to enter the foreground", e)

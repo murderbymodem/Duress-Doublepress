@@ -18,7 +18,6 @@ import androidx.camera.core.ZoomState
 import androidx.transition.Fade
 import androidx.transition.Transition
 import androidx.transition.TransitionManager
-import app.grapheneos.camera.CamConfig
 import app.grapheneos.camera.R
 import app.grapheneos.camera.ui.activities.MainActivity
 import kotlin.math.roundToInt
@@ -45,13 +44,26 @@ class ZoomBar : AppCompatSeekBar {
     private var thumbView: View = LayoutInflater.from(context)
         .inflate(R.layout.zoom_bar_thumb, null, false)
 
-    private lateinit var mainActivity: MainActivity
-    private lateinit var camConfig: CamConfig
-
-    fun setMainActivity(mainActivity: MainActivity) {
-        this.mainActivity = mainActivity
-        camConfig = mainActivity.camConfig
+    /** The camera that the bar zooms. */
+    interface Target {
+        val zoomState: ZoomState?
+        val panel: View
+        fun setLinearZoom(linearZoom: Float)
     }
+
+    private lateinit var target: Target
+
+    fun setTarget(target: Target) {
+        this.target = target
+    }
+
+    fun setMainActivity(mainActivity: MainActivity) = setTarget(object : Target {
+        override val zoomState get() = mainActivity.camConfig.zoomState
+        override val panel get() = mainActivity.zoomBarPanel
+        override fun setLinearZoom(linearZoom: Float) {
+            mainActivity.camConfig.camera?.cameraControl?.setLinearZoom(linearZoom)
+        }
+    })
 
     fun showPanel() {
         togglePanel(View.VISIBLE)
@@ -73,9 +85,9 @@ class ZoomBar : AppCompatSeekBar {
         transition.addTarget(R.id.zoom_bar_panel)
 
         TransitionManager.beginDelayedTransition(
-            mainActivity.window.decorView.rootView as ViewGroup, transition
+            target.panel.rootView as ViewGroup, transition
         )
-        mainActivity.zoomBarPanel.visibility = visibility
+        target.panel.visibility = visibility
     }
 
     constructor(context: Context, attrs: AttributeSet?) : super(context, attrs)
@@ -85,7 +97,7 @@ class ZoomBar : AppCompatSeekBar {
     }
 
     fun updateThumb(shouldShowPanel: Boolean = true) {
-        val zoomState: ZoomState? = camConfig.zoomState
+        val zoomState: ZoomState? = target.zoomState
 
         if (shouldShowPanel) {
             showPanel()
@@ -147,7 +159,7 @@ class ZoomBar : AppCompatSeekBar {
                 if (progress < 1) progress = 1
                 if (progress > 100) progress = 100
 
-                camConfig.camera?.cameraControl?.setLinearZoom(progress / 100f)
+                target.setLinearZoom(progress / 100f)
 
             }
             MotionEvent.ACTION_CANCEL -> {

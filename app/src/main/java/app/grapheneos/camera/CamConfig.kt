@@ -149,7 +149,8 @@ class CamConfig(private val mActivity: MainActivity) {
 
             const val SELF_ILLUMINATION = false
 
-            const val GEO_TAGGING = false
+            // Unlike upstream, which is about privacy, this is about evidence
+            const val GEO_TAGGING = true
 
             const val FLASH_MODE = ImageCapture.FLASH_MODE_OFF
 
@@ -169,7 +170,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
             const val PHOTO_QUALITY = 95
 
-            const val REMOVE_EXIF_AFTER_CAPTURE = true
+            const val REMOVE_EXIF_AFTER_CAPTURE = false
 
             const val GYROSCOPE_SUGGESTIONS = false
 

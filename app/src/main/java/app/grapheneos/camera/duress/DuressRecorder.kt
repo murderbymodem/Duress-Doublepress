@@ -26,12 +26,15 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import app.grapheneos.camera.backup.BackupQueue
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Side { REAR, FRONT }
 
 enum class FeedState { OFF, STARTING, RECORDING, FAILED }
 
 enum class StopReason { USER, STORAGE_FULL }
+
+enum class LocationState { UNAVAILABLE, SEARCHING, FOUND }
 
 data class FeedStatus(val state: FeedState = FeedState.OFF, val size: VideoSize? = null)
 
@@ -43,6 +46,9 @@ data class RecorderStatus(
     val rear: FeedStatus = FeedStatus(),
     val front: FeedStatus = FeedStatus(),
     val audio: Boolean = false,
+    val location: LocationState = LocationState.UNAVAILABLE,
+    /** Of the rear camera, null until it's running. */
+    val zoom: Zoom? = null,
     /** Still writing the last clips after a stop. */
     val finishing: Boolean = false,
     val clips: Int = 0,
@@ -70,6 +76,8 @@ object DuressRecorder {
     /** Once there's nothing left to step down to, restarting too eagerly only loses footage. */
     private const val LAST_RESORT_TIMEOUT = 20_000L
     private const val STALL_TIMEOUT = 5000L
+    private const val STORAGE_TIMEOUT = 15_000L
+    private const val WRITE_FAILURE_LIMIT = 20
     private const val RETRY_DELAY = 1500L
 
     private val thread = HandlerThread("duress").apply { start() }
@@ -90,14 +98,22 @@ object DuressRecorder {
         var preview: Preview? = null
         var previewSurface: Surface? = null
         var startedAt = 0L
-        @Volatile var lastFrameAt = 0L
+        /** When a picture last came out of the encoder, and when one last reached the file. */
+        @Volatile var encodedAt = 0L
+        @Volatile var writtenAt = 0L
         val sensorOrientation get() = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
     }
 
     private var feeds = emptyList<Feed>()
     private var audio: AudioCapture? = null
+    // Read by the clip writers
+    @Volatile private var location: LocationTracker? = null
+    @Volatile private var wantedZoom = 1f
+    private val zoomPending = AtomicBoolean()
     private var wakeLock: PowerManager.WakeLock? = null
     private var level = 0
+    /** In a row, without both cameras recording in between. */
+    private var writeFailures = 0
     private var configured = false
     private var plan: Pair<List<Feed>, CapturePlan?> = emptyList<Feed>() to null
     private var startingAt = 0L
@@ -153,6 +169,8 @@ object DuressRecorder {
             context = app
             if (working.active) return@post
             level = 0
+            writeFailures = 0
+            wantedZoom = 1f
             update { RecorderStatus(active = true) }
             wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "duress:recording").apply {
                 setReferenceCounted(false)
@@ -171,6 +189,8 @@ object DuressRecorder {
             startAudio.run()
             startCameras()
             handler.postDelayed(watchdog, 1000)
+            // Last, as the cameras are already opening by now
+            startLocation()
         }
     }
 
@@ -186,6 +206,8 @@ object DuressRecorder {
             closeCameras()
             audio?.close()
             audio = null
+            location?.stop()
+            location = null
             orientationListener?.disable()
             orientationListener = null
             update(emptyMap()) {
@@ -215,6 +237,46 @@ object DuressRecorder {
                     }
                 }
             }
+        }
+    }
+
+    /** Zooms the rear camera, and what it records. */
+    fun setZoom(ratio: Float) {
+        wantedZoom = ratio
+        // A pinch asks far more often than the camera can follow
+        if (zoomPending.getAndSet(true)) return
+        handler.post {
+            zoomPending.set(false)
+            val zoom = working.zoom ?: return@post
+            val applied = zoom.at(wantedZoom)
+            wantedZoom = applied.zoomRatio
+            if (applied == zoom) return@post
+            update { it.copy(zoom = applied) }
+            feeds.find { it.side == Side.REAR }?.let { feed ->
+                try {
+                    repeat(feed)
+                } catch (e: Exception) {
+                    // Not worth losing the camera over. If it's in trouble, it says so itself.
+                    Log.w(TAG, "unable to zoom", e)
+                }
+            }
+        }
+    }
+
+    private fun startLocation() {
+        try {
+            val tracker = LocationTracker(context, executor) {
+                if (working.active && working.location != LocationState.FOUND) {
+                    update { it.copy(location = LocationState.FOUND) }
+                }
+            }
+            location = tracker
+            val searching = tracker.start()
+            update {
+                it.copy(location = if (searching) LocationState.SEARCHING else LocationState.UNAVAILABLE)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "unable to follow the location", e)
         }
     }
 
@@ -415,9 +477,17 @@ object DuressRecorder {
                 if (feed.side == Side.REAR) (feed.sensorOrientation + deviceRotation) % 360
                 else (feed.sensorOrientation - deviceRotation + 360) % 360
             },
+            location = { this.location?.latest },
             callback = object : ClipWriter.Callback {
                 override fun onClipOpened(uri: Uri, name: String) {
                     BackupQueue.onClipOpened(context, uri, name)
+                }
+
+                // Not when it's encoded: if storage hangs, this mustn't pass for a recording
+                override fun onFrameWritten() {
+                    val first = feed.writtenAt == 0L
+                    feed.writtenAt = SystemClock.elapsedRealtime()
+                    if (first) handler.post { if (attempt == generation) onRecording(feed, size) }
                 }
 
                 override fun onClipFinished(uri: Uri, name: String) {
@@ -428,17 +498,13 @@ object DuressRecorder {
                 override fun onStorageFull() = stop(StopReason.STORAGE_FULL)
 
                 override fun onWriteFailed(e: Exception) {
-                    handler.post { if (attempt == generation) onFeedFailed(feed, "write failed", e) }
+                    handler.post { if (attempt == generation) onWriteFailed(feed, e) }
                 }
             })
         feed.writer = writer
         val encoder = VideoEncoder(
             size, writer,
-            onFrame = {
-                val first = feed.lastFrameAt == 0L
-                feed.lastFrameAt = SystemClock.elapsedRealtime()
-                if (first) handler.post { if (attempt == generation) onRecording(feed, size) }
-            },
+            onFrame = { feed.encodedAt = SystemClock.elapsedRealtime() },
             onError = { e -> handler.post { if (attempt == generation) onEncoderFailed(feed, e) } }
         )
         feed.encoder = encoder
@@ -454,6 +520,12 @@ object DuressRecorder {
             texture.setDefaultBufferSize(previewSize.width, previewSize.height)
             feed.preview = Preview(texture, previewSize, feed.sensorOrientation)
             feed.previewSurface = Surface(texture).also { outputs.add(OutputConfiguration(it)) }
+        }
+        if (feed.side == Side.REAR) {
+            // Kept when the cameras restart
+            val zoom = feed.info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                ?.let { Zoom(1f, it.lower, it.upper).at(wantedZoom) }
+            update { it.copy(zoom = zoom) }
         }
         feed.startedAt = SystemClock.elapsedRealtime()
         feed.device!!.createCaptureSession(
@@ -482,6 +554,7 @@ object DuressRecorder {
         val request = session.device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
             addTarget(feed.encoder!!.surface)
             if (feed.preview in visiblePreviews) feed.previewSurface?.let(::addTarget)
+            if (feed.side == Side.REAR) working.zoom?.let { set(CaptureRequest.CONTROL_ZOOM_RATIO, it.zoomRatio) }
             val fps = Range(FRAME_RATE, FRAME_RATE)
             if (feed.info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.contains(fps) == true) {
                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
@@ -501,6 +574,7 @@ object DuressRecorder {
 
     private fun onRecording(feed: Feed, size: VideoSize) {
         Log.i(TAG, "${feed.side} is recording ${size.label}")
+        if (feeds.all { it.writtenAt != 0L }) writeFailures = 0
         updateFeed(feed.side, FeedStatus(FeedState.RECORDING, size))
         update { if (it.since == 0L) it.copy(since = SystemClock.elapsedRealtime()) else it }
     }
@@ -534,6 +608,24 @@ object DuressRecorder {
         }
     }
 
+    /** Storage can go away for a moment, which says nothing about the camera, so don't give up on it. */
+    private fun onWriteFailed(feed: Feed, e: Exception) {
+        if (++writeFailures > WRITE_FAILURE_LIMIT) {
+            onFeedFailed(feed, "write failed", e)
+            return
+        }
+        Log.e(TAG, "${feed.side}: write failed, trying new files", e)
+        restartWithNewFiles(RETRY_DELAY)
+    }
+
+    private fun restartWithNewFiles(delay: Long) {
+        // Nothing is being recorded until then, and the screen mustn't say so
+        feeds.forEach { updateFeed(it.side, FeedStatus(FeedState.STARTING)) }
+        closeCameras()
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, delay)
+    }
+
     private fun stepDownOrRetry(why: String) {
         val canStepDown = level < CapturePlans.LEVEL_LIMITS.lastIndex
         Log.w(TAG, "$why at level $level")
@@ -551,15 +643,25 @@ object DuressRecorder {
             val lastResort = level == CapturePlans.LEVEL_LIMITS.lastIndex
             val stalled = feeds.filter {
                 if (it.startedAt == 0L) return@filter false
-                val started = it.lastFrameAt != 0L
+                val started = it.encodedAt != 0L
                 val limit = maxOf(
                     startupTime * 4,
                     if (lastResort) LAST_RESORT_TIMEOUT else if (started) STALL_TIMEOUT else FIRST_FRAME_TIMEOUT
                 )
-                now - (if (started) it.lastFrameAt else it.startedAt) > limit
+                now - (if (started) it.encodedAt else it.startedAt) > limit
             }
             if (stalled.isNotEmpty()) {
                 stepDownOrRetry("no frames from ${stalled.map { it.side }}")
+                return
+            }
+            // Pictures wait in memory while storage is slow, and recording smaller ones wouldn't help it
+            val unwritten = feeds.filter {
+                it.encodedAt != 0L &&
+                    now - (if (it.writtenAt != 0L) it.writtenAt else it.startedAt) > maxOf(startupTime * 4, STORAGE_TIMEOUT)
+            }
+            if (unwritten.isNotEmpty()) {
+                Log.w(TAG, "storage isn't taking ${unwritten.map { it.side }}, trying new files")
+                restartWithNewFiles(0)
             }
         }
     }

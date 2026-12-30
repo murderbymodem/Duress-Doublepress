@@ -3,9 +3,14 @@ package app.grapheneos.camera.util
 import androidx.camera.core.ZoomState
 import app.grapheneos.camera.CamConfig
 
-class CameraControl(private val camConfig: CamConfig) {
-
-    private fun zoomState(): ZoomState? = camConfig.zoomState
+class CameraControl(
+    private val zoomState: () -> ZoomState?,
+    private val setZoomRatio: (Float) -> Unit,
+) {
+    constructor(camConfig: CamConfig) : this(
+        { camConfig.zoomState },
+        { camConfig.camera?.cameraControl?.setZoomRatio(it) }
+    )
 
     fun zoomIn() = zoomByRatio(1f)
 
@@ -23,7 +28,7 @@ class CameraControl(private val camConfig: CamConfig) {
             else if (currentZoomRatio < 1 && newZoomRatio > 1) 1f
             else newZoomRatio
 
-        camConfig.camera?.cameraControl?.setZoomRatio(zoomTo)
+        setZoomRatio(zoomTo)
     }
 
 }

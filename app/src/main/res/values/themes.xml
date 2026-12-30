@@ -13,6 +13,13 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- Opens black, without the icon that Android would show: the screen mustn't light up -->
+    <style name="Theme.Duress" parent="Theme.Camera">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/duress_no_icon</item>
+    </style>
+
     <style name="Theme.App" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
 

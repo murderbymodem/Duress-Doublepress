@@ -3,6 +3,7 @@ package app.grapheneos.camera.duress
 import android.accounts.AccountManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -101,6 +102,7 @@ class SetupActivity : AppCompatActivity() {
 
     private fun show() {
         showPowerButton()
+        showLocation()
         val provider = settings.provider
         val on = provider != Provider.NONE
         val waiting = BackupQueue.entries(this).size
@@ -154,6 +156,41 @@ class SetupActivity : AppCompatActivity() {
             }
         } else {
             binding.powerStatus.setText(R.string.setup_power_ready)
+        }
+    }
+
+    // endregion
+    // region Location
+
+    private val askForLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // Android stops asking after it has been refused twice, and then only its settings can help
+        if (!LocationTracker.isPrecise(this) &&
+            !shouldShowRequestPermissionRationale(LocationTracker.PERMISSIONS[0])
+        ) {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            )
+        }
+    }
+
+    private fun showLocation() {
+        val enabled = getSystemService(LocationManager::class.java).isLocationEnabled
+        val precise = LocationTracker.isPrecise(this)
+        binding.locationStatus.setText(
+            when {
+                !LocationTracker.isAllowed(this) -> R.string.setup_location_off
+                !enabled -> R.string.setup_location_disabled
+                !precise -> R.string.setup_location_approximate
+                else -> R.string.setup_location_on
+            }
+        )
+        binding.locationButton.isVisible = !precise || !enabled
+        binding.locationButton.setText(
+            if (precise) R.string.setup_location_settings else R.string.setup_location_button
+        )
+        binding.locationButton.setOnClickListener {
+            if (precise) startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            else askForLocation.launch(LocationTracker.PERMISSIONS)
         }
     }
 

@@ -166,7 +166,8 @@ class VideoCapturer(private val mActivity: MainActivity) {
 
     private fun prepareRecording(recorder: Recorder, recordingCtx: RecordingContext): PendingRecording {
         var location: Location? = null
-        if (camConfig.requireLocation) {
+        // Location is on by default, which other apps that ask for a video shouldn't benefit from
+        if (camConfig.requireLocation && mActivity !is VideoCaptureActivity) {
             location = (mActivity.applicationContext as App).getLocation()
             if (location == null) {
                 mActivity.showMessage(R.string.location_unavailable)
