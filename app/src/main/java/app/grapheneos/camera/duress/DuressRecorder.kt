@@ -655,12 +655,15 @@ object DuressRecorder {
                 return
             }
             // Pictures wait in memory while storage is slow, and recording smaller ones wouldn't help it
+            // More patient every time, or storage that only got slow would never be given long enough
+            val patience = maxOf(startupTime * 4, STORAGE_TIMEOUT * (1 + writeFailures))
             val unwritten = feeds.filter {
                 it.encodedAt != 0L &&
-                    now - (if (it.writtenAt != 0L) it.writtenAt else it.startedAt) > maxOf(startupTime * 4, STORAGE_TIMEOUT)
+                    now - (if (it.writtenAt != 0L) it.writtenAt else it.startedAt) > patience
             }
             if (unwritten.isNotEmpty()) {
                 Log.w(TAG, "storage isn't taking ${unwritten.map { it.side }}, trying new files")
+                writeFailures++
                 restartWithNewFiles(0)
             }
         }
