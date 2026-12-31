@@ -240,7 +240,7 @@
 
     <!-- Recording both cameras -->
     <string name="duress_app_name">duress-doublepress</string>
-    <string name="normal_camera_name">Camera (normal)</string>
+    <string name="normal_camera_name">Camera</string>
     <string name="duress_channel">Recording in progress</string>
     <string name="duress_recording">Recording video</string>
     <string name="duress_starting">Starting…</string>
